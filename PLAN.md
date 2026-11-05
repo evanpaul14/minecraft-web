@@ -78,6 +78,6 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 1 in progress (see `docs/blockers.md`, iteration 11): classpath resources work and `Bootstrap`/`Language` complete.
-Next: get past `ClientBootstrap.bootstrap` (LWJGL `Platform` reports `Unknown platform: TeaVM` via `VulkanFeatureSets`); stub or bypass the LWJGL struct layer,
+Phase 1 in progress (see `docs/blockers.md`, iteration 12): LWJGL platform detection passes (`os.name` faked as Linux).
+Next: get past LWJGL native loading (`Library.loadSystem` wants `liblwjgl.so`; `MemoryUtil` natives) in `ClientBootstrap.bootstrap`,
 then continue to window/renderer creation.
