@@ -78,6 +78,6 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 1 in progress (see `docs/blockers.md`, iteration 13): `ClientBootstrap` and argument parsing pass; `Minecraft.<init>` is reached.
-Next: `FileChannel.open` (used by `JsonEventLog` in `DownloadQueue`) over the virtual filesystem or a stub, then continue toward window/renderer creation.
+Phase 1 in progress (see `docs/blockers.md`, iteration 14): `Minecraft.<init>` now passes `Options` and `DownloadQueue` and reaches `RenderSystem.initBackendSystem` (SDL init, needs LWJGL native memory).
+Next: decide between emulating LWJGL memory and redirecting the window/input entry points to a JS-backed shim (recommended: redirect), then continue toward renderer creation.
 Also look at the Node crash after the crash report (deep `Fiber.push` recursion).

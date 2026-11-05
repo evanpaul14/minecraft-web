@@ -52,3 +52,6 @@ web.shim.org_lwjgl_system_MemoryUtil
 web.shim.com_mojang_renderpearl_backend_vulkan_VulkanFeatureSets
 web.shim.com_google_common_reflect_TypeToken
 web.shim.com_google_common_reflect_TypeCapture
+web.shim.net_minecraft_util_eventlog_JsonEventLog
+web.shim.com_google_gson_reflect_TypeToken
+web.shim.com_mojang_blaze3d_platform_SdlDebug

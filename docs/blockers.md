@@ -222,3 +222,11 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - Guava `TypeCapture.capture` (DFU's `new TypeToken<...>(){}`) needs generic-superclass reflection; force-redirected to return the anonymous class itself as the Type. Argument parsing passes. Caveat: DFU `isSubtypeOf` checks on these tokens may behave differently; revisit if DataFixer rewrites misbehave.
 - **Now:** `Main.main` -> `new Minecraft` -> `DownloadQueue` -> `JsonEventLog.open` -> `FileChannel.open` throws (not implemented). The run also ends with a Node-level crash after the report (deep `Fiber.push`/`Arrays.copyOf` recursion, unexamined).
   Next: implement `FileChannel.open` over the virtual filesystem (or stub the event log), then continue through `Minecraft.<init>` toward window creation.
+
+## Iteration 14 (Phase 1): event log, Gson TypeToken, SdlDebug; at SDL init
+- `net.minecraft.util.eventlog.JsonEventLog` is shimmed (`open` returns a log with no channel; `write`/`close` are no-ops). It is diagnostic only. `Minecraft.<init>` passes `DownloadQueue`.
+- Gson `TypeToken.getTypeTokenTypeArgument` has the same generic-superclass problem as Guava's. `web.shim.com_google_gson_reflect_TypeToken` maps `Options$1` to `List<String>` and falls back to the anonymous class for unknown tokens (add entries as they show up). `Options.<clinit>` and `new Options` pass.
+- `SdlDebug.init` is a no-op (SDL log callback needs native function pointers).
+- **Now:** `RenderSystem.initBackendSystem` -> `SDLInit.SDL_SetAppMetadataProperty` -> `MemoryStack.create` -> `MemoryUtil.<clinit>` -> `MemoryAccessJNI.malloc` (native). The whole SDL window/input layer
+  goes through LWJGL native memory (`MemoryStack`, `MemoryUtil`, buffers, struct accessors). Decision needed: (a) emulate LWJGL memory over a wasm-heap/`ByteBuffer` backend, or (b) force-redirect the `RenderSystem`
+  window/input entry points (`initBackendSystem`, `GLFW/SDL` window creation, event polling) to a JS-backed `Window` shim. (b) matches the WebGPU plan and is the smaller change; (a) is needed anywhere game code allocates `MemoryStack` buffers.
