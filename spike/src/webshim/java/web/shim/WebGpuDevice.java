@@ -52,7 +52,7 @@ public final class WebGpuDevice implements GpuDevice {
         return new Sampler(u, v, min, mag, anisotropy, maxLod);
     }
 
-    @Override public GpuSurface createSurface(long window, BooleanSupplier vsync) { throw todo("createSurface"); }
+    @Override public GpuSurface createSurface(long window, BooleanSupplier vsync) { return new WebGpuSurface(vsync); }
     @Override public CommandEncoder createCommandEncoder() { throw todo("createCommandEncoder"); }
     @Override public GpuTexture createTexture(Supplier<String> label, int usage, GpuFormat f, int w, int h, int depth, int mips) { throw todo("createTexture"); }
     @Override public GpuTexture createTexture(String label, int usage, GpuFormat f, int w, int h, int depth, int mips) { throw todo("createTexture"); }

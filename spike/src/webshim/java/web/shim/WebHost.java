@@ -31,6 +31,11 @@ public final class WebHost {
         WIN_LEAVE_FS = 536, KEY_DOWN = 768, KEY_UP = 769, TEXT_EDITING = 770, TEXT_INPUT = 771, MOUSE_MOTION = 1024,
         MOUSE_DOWN = 1025, MOUSE_UP = 1026, MOUSE_WHEEL = 1027;
 
+    @JSBody(params = {"w", "h", "mode"}, script = "mcwebHost.surfaceConfigure(w, h, mode);")
+    public static native void surfaceConfigure(int w, int h, int mode);
+    @JSBody(script = "mcwebHost.surfaceAcquire();") public static native void surfaceAcquire();
+    @JSBody(script = "mcwebHost.surfacePresent();") public static native void surfacePresent();
+
     @JSBody(script = "return mcwebHost.poll();") public static native Event poll();
     @JSBody(script = "mcwebHost.flushInput();") public static native void flushInput();
 

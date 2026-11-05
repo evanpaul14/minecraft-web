@@ -71,6 +71,27 @@
 
     keyDown(sc) { return host.held.has(sc); },
 
+    // Surface over the canvas's WebGPU context. Real rendering arrives with textures/encoders; for now the
+    // surface configures the context (when a device exists) and clears it on present so the canvas shows life.
+    // Present modes: 0 IMMEDIATE, 1 MAILBOX, 2 FIFO, 3 FIFO_RELAXED (WebGPU always presents vsynced).
+    gpuDevice: null, gpuContext: null, surfaceCfg: null, surfaceTex: null,
+    surfaceConfigure(w, h, mode) {
+      host.surfaceCfg = { w, h, mode };
+      if (host.headless || !host.gpuDevice) return;
+      if (host.canvas.width !== w || host.canvas.height !== h) { host.canvas.width = w; host.canvas.height = h; }
+      host.gpuContext = host.gpuContext || host.canvas.getContext('webgpu');
+      host.gpuContext.configure({ device: host.gpuDevice, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
+    },
+    surfaceAcquire() { if (host.gpuContext) host.surfaceTex = host.gpuContext.getCurrentTexture(); },
+    surfacePresent() {
+      if (host.gpuContext && host.surfaceTex) {
+        const enc = host.gpuDevice.createCommandEncoder();
+        enc.beginRenderPass({ colorAttachments: [{ view: host.surfaceTex.createView(), clearValue: { r: 0.1, g: 0.1, b: 0.15, a: 1 }, loadOp: 'clear', storeOp: 'store' }] }).end();
+        host.gpuDevice.queue.submit([enc.finish()]);
+      }
+      host.surfaceTex = null;
+    },
+
     createWindow(w, h, title) {
       host.setTitle(title);
       if (host.headless) { host.width = w; host.height = h; }
