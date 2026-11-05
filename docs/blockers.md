@@ -114,3 +114,25 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - Members via redirect: `Locale` (6), `Date.toInstant/from`, `Files.getFileStore/probeContentType`, `Path.resolve(String,String...)`, `File.toPath`, `Charset.isSupported`, `Base64.getMimeEncoder`, `Calendar.getCalendarType`,
   `Collections.unmodifiableSortedMap/Set`, `ConcurrentHashMap.newKeySet`, `Pattern.asPredicate`, `Spliterators.iterator`, `StreamSupport.intStream/longStream`, `Package.getImplementationVersion`, `Class.getModule`,
   `Thread.<init>(ThreadGroup,Runnable,String,long)`, `ScheduledThreadPoolExecutor.getQueue/setContinue...`, a few fields (`FileDescriptor.out/err`, `Proxy.NO_PROXY`, `FileChannel$MapMode`).
+
+## Iteration 4 (logging backend swap, MessageDigest, redirect batch)
+- **Logging:** `log4j-core` and `log4j-slf4j2-impl` are dropped from the TeaVM classpath (`droppedJars` in `build.gradle.kts`) and replaced by a tiny slf4j
+  provider (`web.shim.log`, console output). This removed the whole Disruptor / JNDI / SSL / JMX / scripting / OSGi cluster. `LogUtils.getLogger/configureRootLoggingLevel/isLoggerActive`
+  are force-redirected (`override_` prefix in a shim method forces a redirect even when the original exists), since LogUtils needs StackWalker and log4j-core.
+- **Plugin:** redirects match on owner + name + parameter types (return type ignored, so shims may return `Object` for types TeaVM lacks); `override_` forces; `override__new` forces a constructor replacement
+  (used to keep Guava's `VarHandleAtomicHelper` out of the build; Guava falls back to its Unsafe/synchronized helper).
+- **New shims:** `MessageDigest` (MD5, SHA-1, SHA-256; verified identical to the JDK on 39 inputs incl. block boundaries), `StackWalker`, `ScopedValue`, `Module`/`ModuleLayer`, `Proxy`, `Authenticator`,
+  `PasswordAuthentication`, `InetAddress`, `InetSocketAddress`, `SocketAddress`, `UnknownHostException`, `Certificate`, `ObjectInputStream`/`ObjectStreamClass`/`ObjectStreamField`, `FileChannel`/`FileLock`/`Channels`.
+- **New redirects:** `File.toPath`, `Locale` (6), `Date.from/toInstant`, `Calendar.getCalendarType`, `Collections.unmodifiableSorted*`, `ConcurrentHashMap.newKeySet`, `Pattern.asPredicate`,
+  `Spliterators.iterator`, `StreamSupport.intStream/longStream`, `Base64.getMimeEncoder`, `Files.getFileStore/probeContentType`, `Class.getModule`, `FlightRecorder.isAvailable`, `JfrProfiler.getInstance`.
+- NativeLibrariesBootstrap.loadLibraries / isVulkanLoaderAvailable are no-ops.
+- **Result:** 78 missing classes, 93 members. The count rose because analysis now gets past the startup path into the next layer; it is exploration, not regression.
+
+### What the new layer is (build8.log)
+- **Networking (Netty NIO transport):** `Socket`, `ServerSocket`, `Selector`, `SocketChannel`, `ServerSocketChannel`, `SelectionKey`, `Datagram*`, `MulticastSocket`, `NetworkInterface`, `IDN`, `Inet6Address`, `java.net.http.*`, plus the many channel exceptions.
+  This is Phase 6 (WebSocket proxy); until then, cut the NIO transport out rather than shimming 25 classes.
+- **Crypto:** `javax.crypto.*`, `KeyPair(Generator)`, `Signature`, `PublicKey`, `X509EncodedKeySpec`/`X509Certificate`. Needed for online multiplayer login; stub now, real impl via SubtleCrypto/pure Java later.
+- **NIO file extras:** `FileStore`, `WatchService`, attribute views (`Posix`/`Dos`), `PathMatcher`, `AtomicMoveNotSupportedException`: reached via Files/FileSystem code.
+- **Audio:** `javax.sound.sampled.AudioFormat` (Phase 5), **management:** `ManagementFactory`/`MemoryMXBean`/`ThreadInfo`, **JFR:** `jdk.jfr.Event` (event classes).
+- **Concurrency leftovers:** `CountDownLatch`, `Semaphore`, `CopyOnWriteArraySet`, `ThreadPoolExecutor`, `StampedLock`, `AbstractOwnableSynchronizer`; also `StringJoiner`, `CRC32C`, `ExceptionInInitializerError`, `java.sql.Date`, `FileDescriptor`, `Process`/`ProcessBuilder`.
+- **Method gaps:** 29 on `java.lang` (mostly `Thread`/`Class`/`String` details), 15 in Netty, 19 in `java.nio`.

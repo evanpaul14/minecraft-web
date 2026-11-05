@@ -5,7 +5,12 @@ plugins {
 
 repositories { mavenCentral() }
 
-val gameCp = file("classpath.txt").readLines().filter { it.isNotBlank() }.map { file(it) }
+// log4j-core / log4j-slf4j2-impl are replaced by a tiny slf4j provider (web.shim.log): the core pulls in
+// JNDI, SSL, JMX, scripting, Disruptor and OSGi, none of which exist in a browser.
+val droppedJars = listOf("log4j-core-", "log4j-slf4j2-impl-")
+val gameCp = file("classpath.txt").readLines()
+    .filter { it.isNotBlank() && droppedJars.none { d -> it.substringAfterLast('/').startsWith(d) } }
+    .map { file(it) }
 
 // JDK compat shims: java.* classes TeaVM's class library lacks. javac only accepts
 // java.* sources when patched into their module, and allows one patched module per
@@ -23,9 +28,15 @@ tasks.named<JavaCompile>(shimsUnsupported.compileJavaTaskName) {
 val plugin = sourceSets.create("plugin")
 // Runtime-side implementations of those members; compiled to wasm with the game.
 val webshim = sourceSets.create("webshim")
+// web.shim code may use APIs that only exist in our java.base shims (e.g. Module.unnamed()).
+tasks.named<JavaCompile>(webshim.compileJavaTaskName) {
+    dependsOn(shims.classesTaskName)
+    options.compilerArgs.addAll(listOf("--patch-module", "java.base=" + shims.output.classesDirs.asPath))
+}
 
 dependencies {
     "pluginCompileOnly"("org.teavm:teavm-core:0.16.0")
+    "webshimCompileOnly"(files(gameCp))
     implementation(plugin.output)
     implementation(webshim.output)
     implementation(files(gameCp))

@@ -37,9 +37,27 @@ import org.teavm.model.instructions.InvokeInstruction;
 final class RedirectTransformer implements ClassHolderTransformer {
     private static final String SHIM_PACKAGE = "web.shim.";
 
-    private final Map<MethodReference, MethodReference> staticRedirects = new HashMap<>();
-    private final Map<MethodReference, MethodReference> instanceRedirects = new HashMap<>();
-    private final Map<MethodReference, MethodReference> constructorRedirects = new HashMap<>();
+    /** Keyed by owner, name and parameter types only: return types of shims may be simplified. */
+    private final Map<String, Redirect> staticRedirects = new HashMap<>();
+    private final Map<String, Redirect> instanceRedirects = new HashMap<>();
+    private final Map<String, Redirect> constructorRedirects = new HashMap<>();
+
+    private static final class Redirect {
+        final MethodReference target;
+        /** true for override_ methods: redirect even when TeaVM can resolve the original. */
+        final boolean force;
+
+        Redirect(MethodReference target, boolean force) {
+            this.target = target;
+            this.force = force;
+        }
+    }
+
+    private static String key(MethodReference ref) {
+        StringBuilder sb = new StringBuilder(ref.getClassName()).append('.').append(ref.getName()).append('(');
+        for (ValueType t : ref.getParameterTypes()) sb.append(t);
+        return sb.append(')').toString();
+    }
 
     RedirectTransformer(ClassLoader loader) {
         for (String shimName : readShimList(loader)) {
@@ -78,16 +96,21 @@ final class RedirectTransformer implements ClassHolderTransformer {
             ValueType ret = ValueType.parse(m.getReturnType());
             MethodReference target = new MethodReference(shim.getName(), m.getName(), concat(params, ret));
 
-            if (m.getName().equals("_new")) {
+            String name = m.getName();
+            boolean force = name.startsWith("override_");
+            if (force) name = name.substring("override_".length());
+            if (name.equals("_new")) {
                 // new Owner(params) -> shim._new(params)
-                constructorRedirects.put(new MethodReference(owner, "<init>", concat(params, ValueType.VOID)), target);
+                constructorRedirects.put(key(new MethodReference(owner, "<init>", concat(params, ValueType.VOID))),
+                    new Redirect(target, force));
                 continue;
             }
-            staticRedirects.put(new MethodReference(owner, m.getName(), concat(params, ret)), target);
+            Redirect redirect = new Redirect(target, force);
+            staticRedirects.put(key(new MethodReference(owner, name, concat(params, ret))), redirect);
             if (params.length > 0 && params[0].equals(ValueType.object(owner))) {
                 ValueType[] rest = new ValueType[params.length - 1];
                 System.arraycopy(params, 1, rest, 0, rest.length);
-                instanceRedirects.put(new MethodReference(owner, m.getName(), concat(rest, ret)), target);
+                instanceRedirects.put(key(new MethodReference(owner, name, concat(rest, ret))), redirect);
             }
         }
     }
@@ -118,8 +141,9 @@ final class RedirectTransformer implements ClassHolderTransformer {
     private void rewrite(InvokeInstruction inv, Program program, ClassHolderTransformerContext context) {
         MethodReference ref = inv.getMethod();
         if (ref.getName().equals("<init>")) {
-            MethodReference target = constructorRedirects.get(ref);
-            if (target == null || resolves(ref, context)) return;
+            Redirect r = constructorRedirects.get(key(ref));
+            if (r == null || (!r.force && resolves(ref, context))) return;
+            MethodReference target = r.target;
             Variable instance = inv.getInstance();
             if (instance == null) return;
             // drop `new Owner` that produced the instance; the factory call defines it instead
@@ -131,11 +155,12 @@ final class RedirectTransformer implements ClassHolderTransformer {
             return;
         }
         if (inv.getInstance() == null) {
-            MethodReference target = staticRedirects.get(ref);
-            if (target != null && !resolves(ref, context)) inv.setMethod(target);
+            Redirect r = staticRedirects.get(key(ref));
+            if (r != null && (r.force || !resolves(ref, context))) inv.setMethod(r.target);
         } else {
-            MethodReference target = instanceRedirects.get(ref);
-            if (target != null && !resolves(ref, context)) {
+            Redirect r = instanceRedirects.get(key(ref));
+            if (r != null && (r.force || !resolves(ref, context))) {
+                MethodReference target = r.target;
                 List<Variable> args = new ArrayList<>();
                 args.add(inv.getInstance());
                 args.addAll(inv.getArguments());

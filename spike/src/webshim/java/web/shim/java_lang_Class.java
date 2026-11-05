@@ -10,4 +10,5 @@ public final class java_lang_Class {
     public static Type[] getGenericInterfaces(Class<?> self) { return self.getInterfaces(); }
     public static Object[] getSigners(Class<?> self) { return null; }
     public static boolean isAnonymousClass(Class<?> self) { return false; }
+    public static Module getModule(Class<?> self) { return Module.unnamed(); }
 }
