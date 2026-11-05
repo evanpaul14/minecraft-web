@@ -208,3 +208,9 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - **Debug aid:** `MCWEB_PAUSE_MS` in `run-node.cjs` is unreliable for stuck wasm; `node --prof` plus `--prof-process` worked to find hot code.
 - **Now:** `Bootstrap` and `Language` pass. `ClientBootstrap.bootstrap` -> `VulkanFeatureSets` -> LWJGL `Platform.<clinit>` throws `LinkageError: Unknown platform: TeaVM`.
   Next: stub LWJGL platform/struct layer (or drop the Vulkan/OpenGL backends from the client bootstrap path) so `Main` proceeds toward window creation.
+
+## Iteration 12 (Phase 1): LWJGL platform detection passes
+- `System.getProperty(String)` is force-redirected (`java_lang_System.override_getProperty`): `os.name` reports `Linux` and `os.arch` `amd64` (TeaVM's `TeaVM` made `Platform.<clinit>` throw `LinkageError`); other keys go to `System.getProperties()`.
+- `LinkageError: Unknown platform` is gone. Build 7.6 min.
+- **Now:** `org.lwjgl.system.Library.loadSystem` throws `UnsatisfiedLinkError: Failed to locate library: liblwjgl.so`, and `MemoryUtil.ngetPageSize` is a native stub. Next: stub LWJGL's `Library`/`MemoryUtil` natives
+  (or force-redirect `Library.loadSystem` to a no-op) so `Struct.<clinit>` and the Vulkan struct classes initialise.
