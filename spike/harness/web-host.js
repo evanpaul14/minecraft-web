@@ -1,0 +1,201 @@
+// JS side of the window/input shim (web.shim.WebHost). Defines globalThis.mcwebHost.
+//
+// Browser: mcwebHost.attach(canvas) wires DOM events into an SDL-numbered event queue.
+// Node / no canvas: the host is headless (854x480, no input) so the game can still boot.
+//
+// Event objects are { t, i1, i2, i3, f1, f2, f3, f4, s } where t is the SDL3 event type:
+//   key:      i1 scancode, i2 keycode, i3 repeat, f1 modifiers
+//   text:     s text;  editing: s text, i1 start, i2 length
+//   motion:   f1 x, f2 y (CSS px, window-relative), f3 xrel, f4 yrel
+//   button:   i1 SDL button (1 left, 2 middle, 3 right, 4/5 extra)
+//   wheel:    f1 x, f2 y (SDL sign convention: positive y = away from the user)
+//   window:   i1/i2 = data1/data2 (size, position)
+(function (g) {
+  'use strict';
+
+  // DOM KeyboardEvent.code -> [SDL scancode, SDL keycode]. Keycode is the unshifted character where one exists,
+  // otherwise scancode | SDLK_SCANCODE_MASK (1<<30).
+  const MASK = 0x40000000;
+  const KEYS = {};
+  const def = (code, sc, kc) => { KEYS[code] = [sc, kc === undefined ? (sc | MASK) : kc]; };
+  for (let i = 0; i < 26; i++) def('Key' + String.fromCharCode(65 + i), 4 + i, 97 + i);
+  for (let i = 1; i <= 9; i++) def('Digit' + i, 29 + i, 48 + i);
+  def('Digit0', 39, 48);
+  def('Enter', 40, 13); def('Escape', 41, 27); def('Backspace', 42, 8); def('Tab', 43, 9); def('Space', 44, 32);
+  def('Minus', 45, 45); def('Equal', 46, 61); def('BracketLeft', 47, 91); def('BracketRight', 48, 93);
+  def('Backslash', 49, 92); def('Semicolon', 51, 59); def('Quote', 52, 39); def('Backquote', 53, 96);
+  def('Comma', 54, 44); def('Period', 55, 46); def('Slash', 56, 47); def('CapsLock', 57);
+  for (let i = 1; i <= 12; i++) def('F' + i, 57 + i);
+  def('PrintScreen', 70); def('ScrollLock', 71); def('Pause', 72); def('Insert', 73); def('Home', 74);
+  def('PageUp', 75); def('Delete', 76, 127); def('End', 77); def('PageDown', 78);
+  def('ArrowRight', 79); def('ArrowLeft', 80); def('ArrowDown', 81); def('ArrowUp', 82);
+  def('NumLock', 83); def('NumpadDivide', 84); def('NumpadMultiply', 85); def('NumpadSubtract', 86);
+  def('NumpadAdd', 87); def('NumpadEnter', 88);
+  for (let i = 1; i <= 9; i++) def('Numpad' + i, 88 + i);
+  def('Numpad0', 98); def('NumpadDecimal', 99); def('NumpadEqual', 103);
+  for (let i = 13; i <= 24; i++) def('F' + i, 104 + (i - 13));
+  def('ContextMenu', 118);
+  def('ControlLeft', 224); def('ShiftLeft', 225); def('AltLeft', 226); def('MetaLeft', 227);
+  def('ControlRight', 228); def('ShiftRight', 229); def('AltRight', 230); def('MetaRight', 231);
+
+  // SDL_Keymod bits.
+  const MOD = { ShiftLeft: 0x1, ShiftRight: 0x2, ControlLeft: 0x40, ControlRight: 0x80, AltLeft: 0x100, AltRight: 0x200,
+    MetaLeft: 0x400, MetaRight: 0x800 };
+  const MOD_NUM = 0x1000, MOD_CAPS = 0x2000;
+
+  // SDL system cursor id (SDL_SystemCursor) -> CSS cursor.
+  const CURSORS = ['default', 'text', 'wait', 'crosshair', 'progress', 'nwse-resize', 'nesw-resize', 'ew-resize',
+    'ns-resize', 'move', 'not-allowed', 'pointer'];
+
+  const host = {
+    canvas: null,
+    width: 854, height: 480, x: 0, y: 0, dpr: 1,
+    screenW: 1920, screenH: 1080, refreshRate: 60,
+    fullscreen: false,
+    mouseX: 0, mouseY: 0,
+    mods: 0,
+    clipboard: '',
+    queue: [],
+    held: new Set(),        // SDL scancodes currently down
+    heldCodes: new Set(),   // DOM codes currently down (for modifier bits)
+    textInput: false,
+    wantRelative: false,
+    wantGrab: false,
+    title: 'Minecraft',
+    headless: true,
+
+    push(e) { host.queue.push(Object.assign({ t: 0, i1: 0, i2: 0, i3: 0, f1: 0, f2: 0, f3: 0, f4: 0, s: null }, e)); },
+    poll() { return host.queue.length ? host.queue.shift() : null; },
+    // Drop pending keyboard/mouse/text events (focus changes, screen switches); window events stay.
+    flushInput() { host.queue = host.queue.filter(e => e.t < 768 || e.t > 1027); },
+
+    keyDown(sc) { return host.held.has(sc); },
+
+    createWindow(w, h, title) {
+      host.setTitle(title);
+      if (host.headless) { host.width = w; host.height = h; }
+    },
+    setTitle(t) { host.title = t; if (!host.headless) document.title = t; },
+    // In a page the canvas fills the viewport, so requested sizes are only honoured when headless.
+    setSize(w, h) { if (host.headless) { host.width = w; host.height = h; } },
+    setPosition(x, y) { if (host.headless) { host.x = x; host.y = y; } },
+    setFullscreen(on) {
+      if (host.headless) { host.fullscreen = on; return; }
+      // Needs a user gesture; if refused the game's idea of fullscreen simply resyncs on the next window event.
+      const p = on ? host.canvas.requestFullscreen() : (document.fullscreenElement ? document.exitFullscreen() : null);
+      if (p && p.catch) p.catch(() => {});
+    },
+    setMouseGrab() {},
+    setRelativeMouse(on) {
+      host.wantRelative = on;
+      if (host.headless) return;
+      if (on) { const p = host.canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); }
+      else if (document.pointerLockElement === host.canvas) document.exitPointerLock();
+    },
+    warpMouse(x, y) { host.mouseX = x; host.mouseY = y; },
+    setTextInput(on) { host.textInput = on; },
+    setCursor(id) {
+      if (!host.headless) host.canvas.style.cursor = CURSORS[id] || 'default';
+    },
+    setClipboard(s) {
+      host.clipboard = s;
+      if (!host.headless && navigator.clipboard) navigator.clipboard.writeText(s).catch(() => {});
+    },
+    openUrl(u) { if (!host.headless) window.open(u, '_blank', 'noopener'); },
+
+    computeMods(ev) {
+      let m = 0;
+      for (const c of host.heldCodes) m |= MOD[c] || 0;
+      if (ev && ev.getModifierState) {
+        if (ev.getModifierState('CapsLock')) m |= MOD_CAPS;
+        if (ev.getModifierState('NumLock')) m |= MOD_NUM;
+      }
+      host.mods = m;
+    },
+
+    attach(canvas) {
+      host.headless = false;
+      host.canvas = canvas;
+      canvas.tabIndex = 0;
+      const measure = () => {
+        host.dpr = window.devicePixelRatio || 1;
+        const w = Math.max(1, Math.round(canvas.clientWidth)), h = Math.max(1, Math.round(canvas.clientHeight));
+        const fw = Math.round(w * host.dpr), fh = Math.round(h * host.dpr);
+        const sizeChanged = w !== host.width || h !== host.height;
+        host.width = w; host.height = h;
+        if (canvas.width !== fw || canvas.height !== fh) { canvas.width = fw; canvas.height = fh; }
+        host.x = window.screenX; host.y = window.screenY;
+        host.screenW = Math.round(screen.width); host.screenH = Math.round(screen.height);
+        return sizeChanged;
+      };
+      measure();
+      new ResizeObserver(() => {
+        if (measure()) {
+          host.push({ t: 518, i1: host.width, i2: host.height });
+          host.push({ t: 519, i1: Math.round(host.width * host.dpr), i2: Math.round(host.height * host.dpr) });
+        }
+      }).observe(canvas);
+      window.addEventListener('focus', () => host.push({ t: 526 }));
+      window.addEventListener('blur', () => {
+        host.held.clear(); host.heldCodes.clear(); host.mods = 0;
+        host.push({ t: 527 });
+      });
+      document.addEventListener('fullscreenchange', () =>
+        host.push({ t: document.fullscreenElement ? 535 : 536 }));
+      document.addEventListener('pointerlockchange', () => {
+        // Losing the lock behind the game's back (Esc in the browser) must look like an unfocus so it opens the pause menu.
+        if (host.wantRelative && document.pointerLockElement !== canvas) host.push({ t: 527 });
+      });
+      canvas.addEventListener('mouseenter', () => host.push({ t: 524 }));
+      canvas.addEventListener('mouseleave', () => host.push({ t: 525 }));
+      window.addEventListener('beforeunload', () => host.push({ t: 256 }));
+
+      const onKey = (down) => (ev) => {
+        const k = KEYS[ev.code];
+        if (!k) return;
+        if (down) { host.held.add(k[0]); host.heldCodes.add(ev.code); } else { host.held.delete(k[0]); host.heldCodes.delete(ev.code); }
+        host.computeMods(ev);
+        host.push({ t: down ? 768 : 769, i1: k[0], i2: k[1], i3: ev.repeat ? 1 : 0, f1: host.mods });
+        // Text arrives as its own event type, only while the game has asked for text input.
+        if (down && host.textInput && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey) {
+          host.push({ t: 771, s: ev.key });
+        }
+        // Keep browser shortcuts (F5, Ctrl+W...) except when the game is plainly in control of the page.
+        if (document.pointerLockElement === canvas || host.textInput || !ev.ctrlKey && !ev.metaKey) ev.preventDefault();
+      };
+      canvas.addEventListener('keydown', onKey(true));
+      canvas.addEventListener('keyup', onKey(false));
+
+      canvas.addEventListener('mousemove', (ev) => {
+        const r = canvas.getBoundingClientRect();
+        if (document.pointerLockElement === canvas) {
+          host.mouseX += ev.movementX; host.mouseY += ev.movementY;
+        } else { host.mouseX = ev.clientX - r.left; host.mouseY = ev.clientY - r.top; }
+        host.push({ t: 1024, f1: host.mouseX, f2: host.mouseY, f3: ev.movementX, f4: ev.movementY });
+      });
+      const onButton = (down) => (ev) => {
+        canvas.focus();
+        if (down && host.wantRelative && document.pointerLockElement !== canvas) canvas.requestPointerLock();
+        host.computeMods(ev);
+        host.push({ t: down ? 1025 : 1026, i1: ev.button + 1, f1: host.mouseX, f2: host.mouseY });
+        ev.preventDefault();
+      };
+      canvas.addEventListener('mousedown', onButton(true));
+      window.addEventListener('mouseup', onButton(false));
+      canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+      canvas.addEventListener('wheel', (ev) => {
+        const unit = ev.deltaMode === 1 ? 1 : ev.deltaMode === 2 ? 10 : 1 / 100;   // lines | pages | pixels -> notches
+        host.push({ t: 1027, f1: -ev.deltaX * unit, f2: -ev.deltaY * unit });
+        ev.preventDefault();
+      }, { passive: false });
+      window.addEventListener('paste', (ev) => {
+        const t = ev.clipboardData && ev.clipboardData.getData('text');
+        if (t != null) host.clipboard = t;
+      });
+      canvas.focus();
+      return host;
+    },
+  };
+
+  g.mcwebHost = host;
+})(globalThis);

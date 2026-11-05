@@ -1,5 +1,6 @@
 Error.stackTraceLimit = 200;
 require('./teavm-runtime.js');
+require('./web-host.js'); // headless window/input host (globalThis.mcwebHost)
 const path = require('path');
 const fs = require('fs');
 // Game-jar resources: extract 26.3.jar into build/jar-extract first (unzip -o ... -d build/jar-extract).

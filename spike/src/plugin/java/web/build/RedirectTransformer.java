@@ -38,6 +38,7 @@ import org.teavm.model.instructions.RaiseInstruction;
  */
 final class RedirectTransformer implements ClassHolderTransformer {
     private static final String SHIM_PACKAGE = "web.shim.";
+    private static final String ACCESS_PACKAGE = SHIM_PACKAGE + "access.";
 
     /** Keyed by owner, name and parameter types only: return types of shims may be simplified. */
     private final Map<String, Redirect> staticRedirects = new HashMap<>();
@@ -195,6 +196,10 @@ final class RedirectTransformer implements ClassHolderTransformer {
             }
             return;
         }
+        if (cls.getName().startsWith(SHIM_PACKAGE) && !cls.getName().startsWith(ACCESS_PACKAGE)) {
+            rewriteAccessCalls(cls, context);
+            return;
+        }
         if (cls.getName().startsWith(SHIM_PACKAGE) || cls.getName().startsWith("org.teavm.")) return;
         Map<String, Boolean> classStubs = stubs.get(cls.getName());
         if (classStubs == null) {
@@ -222,6 +227,48 @@ final class RedirectTransformer implements ClassHolderTransformer {
                 if (block == null) continue;
                 for (Instruction insn : block) {
                     if (insn instanceof InvokeInstruction) rewrite((InvokeInstruction) insn, program, context);
+                }
+            }
+        }
+    }
+
+    /**
+     * Access bridges: shim code cannot name private game members, so it calls a native stub declared in
+     * {@code web.shim.access.<Owner>} (class name = owner with dots as underscores). {@code foo(Owner self, args)} becomes
+     * the instance call {@code self.foo(args)} (invokespecial when private); {@code static_foo(args)} becomes the static call
+     * {@code Owner.foo(args)}. The stubs themselves are never executed.
+     */
+    private void rewriteAccessCalls(ClassHolder cls, ClassHolderTransformerContext context) {
+        for (MethodHolder method : cls.getMethods()) {
+            Program program = method.getProgram();
+            if (program == null) continue;
+            for (int b = 0; b < program.basicBlockCount(); b++) {
+                BasicBlock block = program.basicBlockAt(b);
+                if (block == null) continue;
+                for (Instruction insn : block) {
+                    if (!(insn instanceof InvokeInstruction)) continue;
+                    InvokeInstruction inv = (InvokeInstruction) insn;
+                    MethodReference ref = inv.getMethod();
+                    if (!ref.getClassName().startsWith(ACCESS_PACKAGE)) continue;
+                    String owner = ref.getClassName().substring(ACCESS_PACKAGE.length()).replace('_', '.');
+                    ValueType[] params = ref.getParameterTypes();
+                    if (ref.getName().startsWith("static_")) {
+                        inv.setMethod(new MethodReference(owner, ref.getName().substring("static_".length()),
+                            concat(params, ref.getReturnType())));
+                        inv.setType(InvocationType.SPECIAL);
+                        continue;
+                    }
+                    List<Variable> args = new ArrayList<>(inv.getArguments());
+                    Variable self = args.remove(0);
+                    ValueType[] rest = new ValueType[params.length - 1];
+                    System.arraycopy(params, 1, rest, 0, rest.length);
+                    MethodReference target = new MethodReference(owner, ref.getName(), concat(rest, ref.getReturnType()));
+                    org.teavm.model.MethodReader resolved = context.getHierarchy().resolve(target);
+                    boolean priv = resolved != null && resolved.getLevel() == org.teavm.model.AccessLevel.PRIVATE;
+                    inv.setMethod(target);
+                    inv.setType(priv ? InvocationType.SPECIAL : InvocationType.VIRTUAL);
+                    inv.setInstance(self);
+                    inv.setArguments(args.toArray(new Variable[0]));
                 }
             }
         }

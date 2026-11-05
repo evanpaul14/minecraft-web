@@ -78,6 +78,5 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 1 in progress (see `docs/blockers.md`, iteration 14): `Minecraft.<init>` now passes `Options` and `DownloadQueue` and reaches `RenderSystem.initBackendSystem` (SDL init, needs LWJGL native memory).
-Next: decide between emulating LWJGL memory and redirecting the window/input entry points to a JS-backed shim (recommended: redirect), then continue toward renderer creation.
-Also look at the Node crash after the crash report (deep `Fiber.push` recursion).
+Phase 1 in progress (see `docs/blockers.md`, iteration 15): window and input are redirected to a JS-backed shim (`web.shim.WebHost`, `harness/web-host.js`). `Minecraft.<init>` now passes monitor setup and stops at `GlBackend.loadLibrary` (OpenGL/Vulkan backend selection).
+Next: stub the backend choice so `Minecraft.<init>` reaches `new Window` (needs a `GpuBackend`; a placeholder WebGPU backend object), then test input in the browser harness. Also look at the Node crash after the crash report (deep `Fiber.push` recursion).
