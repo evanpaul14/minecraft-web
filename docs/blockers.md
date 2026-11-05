@@ -214,3 +214,11 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - `LinkageError: Unknown platform` is gone. Build 7.6 min.
 - **Now:** `org.lwjgl.system.Library.loadSystem` throws `UnsatisfiedLinkError: Failed to locate library: liblwjgl.so`, and `MemoryUtil.ngetPageSize` is a native stub. Next: stub LWJGL's `Library`/`MemoryUtil` natives
   (or force-redirect `Library.loadSystem` to a no-op) so `Struct.<clinit>` and the Vulkan struct classes initialise.
+
+## Iteration 13 (Phase 1): LWJGL natives, Vulkan bootstrap, DFU TypeToken; `Minecraft.<init>` reached
+- **Shim registration:** new shims must also be listed in `spike/src/plugin/resources/webshim-classes.txt` (fully qualified `web.shim.*` names), otherwise they are silently ignored.
+- `org.lwjgl.system.Library.loadSystem` (both overloads) is a no-op; `MemoryUtil.ngetPageSize/ngetCacheLineSize` return 65536/64. This only moved the failure to `MemoryAccessJNI.malloc`: LWJGL structs need real native memory.
+- Rather than emulate native memory, `VulkanFeatureSets.bootstrap` is a no-op (the WebGPU backend replaces Vulkan). `ClientBootstrap.bootstrap` passes.
+- Guava `TypeCapture.capture` (DFU's `new TypeToken<...>(){}`) needs generic-superclass reflection; force-redirected to return the anonymous class itself as the Type. Argument parsing passes. Caveat: DFU `isSubtypeOf` checks on these tokens may behave differently; revisit if DataFixer rewrites misbehave.
+- **Now:** `Main.main` -> `new Minecraft` -> `DownloadQueue` -> `JsonEventLog.open` -> `FileChannel.open` throws (not implemented). The run also ends with a Node-level crash after the report (deep `Fiber.push`/`Arrays.copyOf` recursion, unexamined).
+  Next: implement `FileChannel.open` over the virtual filesystem (or stub the event log), then continue through `Minecraft.<init>` toward window creation.
