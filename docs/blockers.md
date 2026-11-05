@@ -150,3 +150,16 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
   `ThreadPoolExecutor`, `CopyOnWriteArraySet`, `StringJoiner`, `CRC32C`, `Thread$State`, `Spliterators$AbstractSpliterator`, file attribute views, `FileStore`, `PathMatcher`.
 - **Redirects added:** `Reader`/`BufferedReader` helpers, `String.lines`, multi-dim `Array.newInstance`, `ByteBuffer.slice(II)`, `Path.resolve(String,String...)`, `Files.*` extras, `FileSystem.getPathMatcher`,
   `Inflater` ByteBuffer overloads, `UUID.nameUUIDFromBytes/version`, `Duration`/`TimeUnit` bridges, `URL.openConnection(Proxy)`, `Thread.onSpinWait/sleep(Duration)/getState`, `Math.fma(double)`.
+
+## Iteration 6: code generation passes; a `.wasm` is produced
+- **The internal NPE was a TeaVM bug, not a Minecraft problem.** `WasmGCVirtualTableBuilder.setUpInterfaceInHierarchy` resolves interfaces through merge references. A trivial marker interface is merged into
+  its common implementor (often `java.lang.Object`); a derived interface with no implementors (`commonImplementor == null`) then resolves to Object's class table, passes `commonImplementor == parent`
+  (both null), and Object is merged into a real interface table. Object ends up abstract with no vtable global and `createFillRegularClassFunction` dereferences null.
+  Triggered here by `com.sun.jna.platform.win32.WinBase` (an implementor-less interface extending a marker interface), reached through oshi.
+- **How it was found:** a 45 s mini project (`new CompoundTag()` was enough to reproduce) plus a debug build of `teavm-core` that printed the merge. Details and the two-line fix are in `spike/teavm-patch/`;
+  `spike/tools/build-teavm-patch.sh` builds the patched core into `build/teavm-repo` and `build.gradle.kts` swaps it in as `0.16.0-mcweb`. Worth reporting upstream.
+- **`fastGlobalAnalysis = false` is not an option:** it ran for 87 min without finishing, so it stays `true`.
+- **Stubbed with `throw`:** `oshi.*`, `com.sun.jna.*` (host introspection and native bindings; nothing to do in a browser). `TracyBindings` natives are no-op redirects.
+- **Result:** all 16.7k classes / 99k methods compile and `mcweb-spike.wasm` is emitted (211 MB, unoptimized, no debug info; size work belongs to Phase 7). Gradle still reports failure because 335 native methods have
+  no `@Import`: `org.lwjgl.system.JNI` (110), `LibFFI` (42), the OpenGL bindings `GL11C`..`GL45C` (about 100), CoreFoundation/DynamicLinkLoader/Win/Linux loaders, VMA, STB, `MemoryAccessJNI`, `ThreadLocalUtil`, and
+  `ca.weblite.objc.RuntimeUtils`. These are the LWJGL stubs scheduled for Phase 1; the OpenGL and Vulkan sets disappear once the WebGPU backend (Phase 3) replaces them.

@@ -1,3 +1,12 @@
+// TeaVM 0.16.0's WasmGC vtable builder crashes on interface-only hierarchies (see teavm-patch/README.md).
+// Run tools/build-teavm-patch.sh once; it writes a patched teavm-core into build/teavm-repo.
+buildscript {
+    repositories { maven { url = uri(file("build/teavm-repo")) }; mavenCentral(); gradlePluginPortal() }
+    configurations.classpath {
+        resolutionStrategy.eachDependency { if (requested.name == "teavm-core") useVersion("0.16.0-mcweb") }
+    }
+}
+
 plugins {
     java
     id("org.teavm") version "0.16.0"

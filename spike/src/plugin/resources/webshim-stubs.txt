@@ -62,3 +62,7 @@ throw net.minecraft.server.chase.ChaseServer
 throw net.minecraft.server.chase.ChaseClient
 throw com.mojang.realmsclient.client.Ping
 throw net.minecraft.client.server.LanServerPinger
+
+# --- Host introspection / native bindings (JNA, oshi): unreachable in a browser ---
+throw oshi.*
+throw com.sun.jna.*
