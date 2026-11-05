@@ -1,0 +1,116 @@
+# Phase 0: static blocker inventory (26.3.jar)
+
+Source: `jdeps -verbose:class` over `26.3.jar`, using the JDK 25.0.1 bundled with the launcher
+(`~/Library/Application Support/minecraft/runtime/java-runtime-epsilon/mac-os-arm64/.../Home/bin`).
+No translator has been run yet; this is a read-only scan.
+
+## JDK modules the game touches beyond java.base
+| Module | Used by | Plan |
+|---|---|---|
+| java.desktop | `blaze3d.audio.{Channel,OpenAlUtil,SoundBuffer}`, `client.sounds.{AudioStream,JOrbisAudioStream,LoopingAudioStream,SoundBufferLibrary}` (javax.sound `AudioFormat`/`AudioInputStream`), `server.gui.MinecraftServerGui` | Small: replace the javax.sound types with a tiny shim; drop the server Swing GUI |
+| jdk.jfr | `util.profiling.jfr.event.*` (11 event classes) | Stub: no-op event base class |
+| java.net.http | `realmsclient.client.{FileDownload,FileUpload}` | Realms only; reimplement over `fetch` later |
+| java.management | `Minecraft`, `MinecraftServer`, `Util`, `SystemReport`, `ServerWatchdog`, `DebugEntry*Memory`, JMX stats | Stub MXBeans (memory, runtime, threads) |
+| java.naming | `multiplayer.resolver.ServerRedirectHandler` (SRV DNS lookup) | Stub or DNS-over-HTTPS |
+| java.xml | `gametest.framework.JUnitLikeTestReporter` | Ignore (gametest only) |
+
+## Native / platform libraries (contained in a small set of packages)
+LWJGL users by package: `renderpearl.backend.opengl` 36, `renderpearl.backend.vulkan` 25+6+4,
+`blaze3d.platform` 18, `blaze3d.audio` 7, `renderpearl.frontend.shaders` 6, `blaze3d.vertex` 6,
+`client.renderer` 4, `client.gui.font.providers` 4 (freetype), `client` 3, `client.renderer.texture` 2.
+
+Implications:
+- The OpenGL and Vulkan backends can be left out of the web build entirely; WebGPU replaces them.
+- `renderpearl.frontend.shaders.{GlslCompiler,PipelineBuilder}` use shaderc/spvc, so the shader front end must be replaced or run at build time (GLSL to WGSL). Keep the frontend API.
+- `blaze3d.platform` (window, input, `NativeImage`/stb) and `blaze3d.audio` (OpenAL) need web implementations.
+- `blaze3d.vertex.ByteBufferBuilder`, `NativeImage`, `GlBuffer` use `MemoryUtil` (native memory): needs a linear-memory-backed shim.
+- JNA / oshi / jtracy / text2speech: `NativeImage`, `TracyBootstrap`, `TracyFrameCapture`, `TracyGpuProfiler`, `GameNarrator`, `DebugEntrySystemSpecs`, `Main`, `Minecraft`, `MinecraftServer`, `GameRenderer`, `Gui`, `AccessibilityOnboardingScreen`. All stub-able.
+
+## Still to measure (needs a translator run)
+- Reflection and `ServiceLoader` use (DFU, registries, log4j, Netty).
+- `invokedynamic` / `MethodHandle` / `VarHandle` usage and Java 25 language features (records, sealed types, pattern switch) vs TeaVM support.
+- Thread APIs: executors, `LockSupport`, blocking `join`/`wait` on the main thread.
+- Output size and startup time.
+
+## Tooling state
+- JDK 25.0.1 is available from the launcher runtime; no install needed.
+- Gradle and TeaVM are not installed yet (needs `brew install gradle` or the wrapper).
+
+---
+
+# Phase 0 result: TeaVM 0.16.0 (WasmGC) run on 26.3.jar
+
+Setup: `spike/` (Gradle 9.8.2, JDK 25.0.1 from the launcher runtime, plugin `org.teavm` 0.16.0,
+57 jars from the local install on the classpath, main class `net.minecraft.client.main.Main`).
+Build time to the failure report: about 3.5 minutes. Full log: `spike/build.log` (8,182 lines, git-ignored).
+
+Outcome: **the build fails, but only on missing JDK class-library support.** TeaVM parsed Java 25 bytecode
+fine; it reported **37 missing classes and 59 missing methods**, no bytecode-level failures.
+
+## Missing JDK classes (distinct)
+- Concurrency (the big one): `ReentrantLock`, `ReentrantReadWriteLock`, `Lock`, `ReadWriteLock`, `Executors`,
+  `ForkJoinPool`, `AbstractExecutorService`, `ThreadFactory`, `CompletableFuture`, `ConcurrentLinkedQueue`,
+  `LinkedBlockingQueue`, `AtomicInteger/Long/ReferenceArray`, `TimeoutException`
+- Unsafe: `sun.misc.Unsafe`, `jdk.internal.misc.Unsafe` (Guava, Netty, fastutil, LZ4 use it)
+- Native loading: `UnsatisfiedLinkError`, `System.load/loadLibrary/mapLibraryName` (LWJGL, JNA)
+- I/O: `FileChannel`, `FileLock`, `Channels`, `Process`, `RandomAccessFile`, `Files`/`Path` gaps
+- Misc: `HexFormat`, `MessageDigest`, `ManagementFactory`, `StackWalker`, `ScopedValue`, `PhantomReference`,
+  `StringCharacterIterator`, `ObjectStreamField`, `Proxy`/`Authenticator`, `Certificate`, `java.sql.Date`,
+  `jdk.jfr.FlightRecorder`, `org.apache.log4j.Logger` (log4j bridge)
+
+## Missing methods (59; top owners)
+`System` (28: load, loadLibrary, mapLibraryName, exit...), Guava `LocalCache$Segment` / `MapMakerInternalMap$Segment`
+(lock/unlock, since they extend `ReentrantLock`), `ClassLoader` (11), `MethodHandles` (lookup), `Locale`, `Runtime`
+(addShutdownHook), `UUID`, `Class` (generics), `Character`, `StreamSupport`, `ConcurrentHashMap.newKeySet`.
+
+## Conclusion
+- TeaVM's built-in class library is the gap, not the game's own code. Most of the work is a **JDK compatibility layer**
+  (locks, executors, futures, atomics, Unsafe, NIO channels) plus the native stubs already planned.
+- Blocking primitives matter: TeaVM emulates threads with coroutines on a single JS thread, so real parallelism
+  (integrated server and meshing on separate workers) needs a custom design, not the stock `Thread`.
+- Decision pending: (a) keep going with TeaVM and write the compat layer, or (b) test CheerpJ, which provides the
+  real JDK class library and threads but is slower and less proven on Java 25.
+
+---
+
+# Decision (2026-11-04): keep TeaVM
+
+CheerpJ is dropped. Plan: JDK compat layer as shim classes in `spike/src/main/java` (same `java.*` package names),
+starting with single-thread no-op locks, then executors/futures/atomics/Unsafe/NIO, then native stubs.
+Iterate: build, read the missing-class list in the log, shrink it. Worker-based parallelism comes later (Phase 4).
+
+## Iteration 1 (locks shim)
+- Shims live in `spike/src/shims` (own source set, javac `--patch-module java.base=...`; plain `src/main/java` is rejected: "package exists in another module").
+- TeaVM accepts them. `ReentrantLock`/`Lock` no longer missing; 397 "not found" lines (122 distinct) remain.
+- Build now takes **14 min** (was 3.5), because TeaVM analyzes further before failing. Need a faster loop.
+- Next: `ReentrantReadWriteLock` needs nested `ReadLock`/`WriteLock` + `getReadLockCount`/`isWriteLocked`; `LockSupport`; then
+  concurrent (Executors, ThreadFactory, Future, CompletableFuture, queues, atomic arrays), `HexFormat`, `Unsafe`, NIO channels.
+
+## Iteration 2 (concurrency batch + faster build)
+- Build time **14 min -> 55 s** with `fastGlobalAnalysis`, no debug info/source map, `optimization = NONE` (set in `spike/build.gradle.kts`).
+- Shimmed: RW-lock nested classes, LockSupport, executors/futures (inline), CompletableFuture, queues, atomic arrays, HexFormat. All gone from the missing list.
+- Newly exposed or still missing classes: `locks.Condition` (our `Lock.newCondition` references it), `LongAdder`, `ConcurrentSkipListMap`,
+  `Scanner`, `LineNumberReader`, `ObjectInputStream`/`ObjectStreamClass`/`ObjectStreamField`, `VarHandle`, `Unsafe` (both), `FileChannel`/`FileLock`/`Channels`,
+  `ManagementFactory`, `StackWalker`, `ScopedValue`, `PhantomReference`, `MessageDigest`, `StringCharacterIterator`, `Spliterators$AbstractSpliterator`,
+  `UnsatisfiedLinkError`, `Process`, `InetAddress`/`NetworkInterface`/`Proxy`/`Authenticator`, SSL + `Certificate`/`KeyStore`/`X509EncodedKeySpec`,
+  `javax.naming`, `javax.script`, `java.sql.Date`, `java.beans.PropertyChangeEvent`, `jdk.jfr.FlightRecorder`.
+- Optional deps still missing: Disruptor (log4j async), OSGi, log4j 1.x `Logger`. Likely excludable.
+- 76 distinct missing methods remain, mostly on existing TeaVM classes (`System`, `ClassLoader`, `Runtime`, `Locale`...): need TeaVM substitution, not patch-module.
+
+## Iteration 3 (misc shims, Unsafe stubs, redirect plugin)
+- `Condition`, `LongAdder`, `ConcurrentSkipListMap`, `Scanner`, `LineNumberReader`, `StringCharacterIterator`, `PhantomReference`, `UnsatisfiedLinkError` shimmed.
+- `sun.misc.Unsafe` / `jdk.internal.misc.Unsafe`: generated all-throwing stubs (`/scratchpad/genunsafe.py` logic; sources in `spike/src/shims-unsupported` and `src/shims/jdk`). Callers (JOML, Guava, Netty) probe and fall back.
+  One javac patched module per compile, hence separate source sets `shims` (java.base) and `shimsUnsupported` (jdk.unsupported).
+- **Redirect plugin** (`spike/src/plugin`, a TeaVM `ClassHolderTransformer` loaded via `META-INF/services/org.teavm.vm.spi.TeaVMPlugin`):
+  for members missing from TeaVM's classlib on classes it already has (which cannot be shadowed), calls are rewritten to static methods in `web.shim.<Owner_with_underscores>`
+  (implementations in `spike/src/webshim`, listed in `src/plugin/resources/webshim-classes.txt`). Static calls, instance calls (receiver passed first) and constructors (`_new` factory) work. Only applied when TeaVM cannot resolve the original.
+- TeaVM's `UUID` stores only a string; bits are derived from it.
+- Result: 43 missing classes, 41 missing members (was 77 members). Build 40 s.
+
+### Still open
+- Classes: Disruptor, OSGi, log4j 1.x (optional probes); `VarHandle` + `MethodHandles.lookup/findVarHandle` (Guava picks a helper at runtime); `ObjectInputStream`/`ObjectStreamClass`/`ObjectStreamField`;
+  `MessageDigest` (+ `UUID.nameUUIDFromBytes`); `FileChannel`/`FileLock`/`Channels` and the `getChannel()`/`FileDescriptor` members; `ManagementFactory`, `StackWalker`, `ScopedValue`, `Process`;
+  networking/SSL/security (`InetAddress`, `Proxy`, `Authenticator`, `SSLContext`..., `KeyStore`, `Certificate`, `X509EncodedKeySpec`); `javax.naming`, `javax.script`, `java.sql.Date`, `PropertyChangeEvent`, `jdk.jfr.FlightRecorder`, `Spliterators$AbstractSpliterator`.
+- Members via redirect: `Locale` (6), `Date.toInstant/from`, `Files.getFileStore/probeContentType`, `Path.resolve(String,String...)`, `File.toPath`, `Charset.isSupported`, `Base64.getMimeEncoder`, `Calendar.getCalendarType`,
+  `Collections.unmodifiableSortedMap/Set`, `ConcurrentHashMap.newKeySet`, `Pattern.asPredicate`, `Spliterators.iterator`, `StreamSupport.intStream/longStream`, `Package.getImplementationVersion`, `Class.getModule`,
+  `Thread.<init>(ThreadGroup,Runnable,String,long)`, `ScheduledThreadPoolExecutor.getQueue/setContinue...`, a few fields (`FileDescriptor.out/err`, `Proxy.NO_PROXY`, `FileChannel$MapMode`).

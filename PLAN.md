@@ -1,0 +1,81 @@
+# minecraft-web: Java Edition 26.3 in the browser
+
+Personal-use port of my own Minecraft Java Edition 26.3 install. Game code and assets stay local; nothing from Mojang is hosted or redistributed.
+
+## Goal
+Run the real, unmodified game logic (client and integrated server) in a browser tab, with full feature parity as the long-term target. Assets are read from my local `.minecraft` folder at runtime.
+
+## Findings from the local install (`~/Library/Application Support/minecraft/versions/26.3`)
+- Jar is **unobfuscated** (11,383 classes, readable names). Patching and bytecode translation are far easier than for older versions.
+- Main class `net.minecraft.client.main.Main`; requires **Java 25** (`java-runtime-epsilon`).
+- Rendering goes through `com.mojang.renderpearl`: abstract `GpuDevice` / `GpuDeviceBackend` with two backends today, `backend/opengl` (64 classes) and `backend/vulkan` (62 classes). **Plan: add a third backend, WebGPU.**
+- 114 libraries. Portable: Netty, Guava, fastutil, Gson, DFU, JOML, Brigadier, ICU4J, commons-*, log4j, slf4j. Platform-bound: LWJGL (core, SDL, OpenGL, Vulkan, OpenAL, stb, freetype, jemalloc, shaderc, spvc, vma), JNA, oshi, jtracy, text2speech, java-objc-bridge, netty native transports, lz4-java, authlib/msal4j (auth).
+- Local machine has Java 23 only; Java 25 JDK is needed for tooling.
+
+## Architecture
+```
+ local .minecraft  --(File System Access API)-->  OPFS / IndexedDB cache
+                                                        |
+ 26.3.jar + libs --(translate: TeaVM / WASM-GC)--> game.wasm  (+ JS glue)
+                                                        |
+   main thread: canvas, input, pointer lock, WebAudio, WebGPU device
+   workers: integrated server, chunk meshing, async loaders (SharedArrayBuffer)
+   optional: WebSocket <-> TCP proxy for multiplayer
+```
+
+## Phases
+
+### Phase 0: Feasibility spike (go / no-go)
+- Install a JDK 25; set up build tooling (Gradle).
+- Run the jar through TeaVM (WASM-GC target). Record every unsupported bytecode, class, reflection use, and thread API.
+- In parallel, try CheerpJ as a fallback to see whether the stock jar boots at all.
+- Exit criteria: an inventory of blockers, and a chosen translator. If neither runs the game's startup path, reconsider (custom translator, or reimplementing the client).
+
+### Phase 1: Boot headless
+- Stub LWJGL, JNA, oshi, jtracy, text2speech with no-op shims.
+- Boot `Main` to the point the window and renderer would be created; get logging out to the console.
+- Handle reflection and resource loading (TeaVM reflection metadata, classpath resources from the jar bundled as a virtual filesystem).
+
+### Phase 2: Window, input, filesystem
+- Replace the LWJGL window/SDL layer with a canvas, keyboard, mouse, gamepad, and pointer lock.
+- Virtual filesystem over OPFS/IndexedDB; folder picker to import my `.minecraft` `assets` and `versions` once.
+- Memory: replace `MemoryUtil`/jemalloc with WASM linear memory; budget the heap.
+
+### Phase 3: WebGPU backend (the core graphics work)
+- Implement `GpuDeviceBackend` in a new `webgpu` package modelled on the Vulkan backend: buffers, textures, samplers, render pipelines, command encoder, render passes, queries, fences, surface.
+- Shaders: shaderc/spvc are native, so translate GLSL to WGSL offline at build time (or ship a WASM build of naga/tint), cache by pipeline.
+- Exit: title screen and panorama render.
+
+### Phase 4: Singleplayer world
+- Integrated server thread and chunk meshing on Web Workers; SharedArrayBuffer needs COOP/COEP headers on the dev server.
+- Load an existing save from `saves/` (read/write through the virtual filesystem), then create a new world.
+- Fix thread API gaps (executors, locks, blocking waits); main-thread blocking is forbidden in browsers, so audit all `join`/`wait` calls.
+
+### Phase 5: Audio, fonts, images, misc
+- OpenAL to WebAudio (positional audio, streaming music via the Vorbis decoder, jorbis is pure Java).
+- stb_image to browser image decode (or a Java PNG path); freetype/TTF fonts via canvas or a Java rasteriser.
+- Clipboard, screenshots, resource packs, options persistence, fullscreen.
+
+### Phase 6: Multiplayer and auth
+- WebSocket-to-TCP proxy (small local Node/Rust service) and a Netty transport that speaks over it.
+- Microsoft sign-in via device-code flow in the browser (replacing the launcher's session).
+- Skins and profile fetching through a CORS-friendly proxy.
+
+### Phase 7: Parity and performance
+- Parity checklist: every dimension, shaders/post effects, particles, entity rendering, GUI screens, commands, datapacks, resource packs, controls, accessibility.
+- Performance: startup time (WASM size, streaming compile, caching), GC pauses, chunk-meshing throughput, frame pacing; profile with Chrome tracing.
+- Compare behaviour against the desktop client side by side (same seed, same inputs).
+
+## Risks
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Translator lacks Java 25 support | Blocks everything | Phase 0 spike; patch TeaVM or lower bytecode level with a transformer |
+| Reflection / dynamic loading (DFU, registries, ServiceLoader) | Boot failures | Pre-generated reflection config; stub or replace specific classes |
+| Integrated server threading | No singleplayer | Worker design early; fall back to a single-thread scheduler |
+| Memory limits (WASM-GC heap, textures) | Crashes on big worlds | Lower default render distance; stream chunks; measure early |
+| Shader translation fidelity | Visual bugs | Per-pipeline tests, image diffs vs desktop |
+| Browser has no raw sockets | No multiplayer | WebSocket proxy |
+| Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
+
+## Next action
+Phase 0: install JDK 25, create a Gradle project that consumes `26.3.jar`, and run TeaVM against `net.minecraft.client.main.Main` to produce the first blocker inventory (`docs/blockers.md`).

@@ -1,0 +1,12 @@
+web.shim.java_lang_System
+web.shim.java_lang_Runtime
+web.shim.java_lang_Class
+web.shim.java_lang_ClassLoader
+web.shim.java_lang_Thread
+web.shim.java_lang_Character
+web.shim.java_lang_Integer
+web.shim.java_lang_Long
+web.shim.java_lang_Math
+web.shim.java_lang_Package
+web.shim.java_lang_SecurityManager
+web.shim.java_util_UUID

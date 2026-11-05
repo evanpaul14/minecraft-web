@@ -1,0 +1,6 @@
+spike/build/
+spike/build.log
+spike/.gradle/
+spike/build*.log
+spike/time*.log
+spike/classpath.txt
