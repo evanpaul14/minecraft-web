@@ -22,7 +22,9 @@ import org.teavm.model.ValueType;
 import org.teavm.model.Variable;
 import org.teavm.model.instructions.ConstructInstruction;
 import org.teavm.model.instructions.InvocationType;
+import org.teavm.model.instructions.ExitInstruction;
 import org.teavm.model.instructions.InvokeInstruction;
+import org.teavm.model.instructions.RaiseInstruction;
 
 /**
  * Convention: class {@code web.shim.java_lang_System} supplies members for {@code java.lang.System}
@@ -59,13 +61,70 @@ final class RedirectTransformer implements ClassHolderTransformer {
         return sb.append(')').toString();
     }
 
+    /**
+     * Owners whose members are not callable here (signature-polymorphic or reflective-handle APIs). Every
+     * call on them is retargeted to {@code web.shim.Unsupported.kill<R>(Object)} with R the call's return kind,
+     * so the class graph behind them is never analysed. Callers are expected to guard with try/catch.
+     */
+    private static final java.util.Set<String> KILL_OWNERS = new java.util.HashSet<>(java.util.Arrays.asList(
+        "java.lang.invoke.VarHandle", "java.lang.invoke.MethodHandle", "java.lang.invoke.MethodHandles$Lookup",
+        "java.lang.invoke.MethodType", "java.lang.invoke.MethodHandles"));
+
+    /** class name -> method names ("*" = all methods) whose bodies get replaced; value true = throw, false = empty. */
+    private final Map<String, Map<String, Boolean>> stubs = new HashMap<>();
+    /** Class-name prefixes (from {@code pkg.*} lines) mapped to the stub mode for their classes' methods. */
+    private final Map<String, Boolean> prefixStubs = new HashMap<>();
+    /** Classes whose superclass is also reset to Object (a `kill` line), so a missing parent is no longer referenced. */
+    private final java.util.Set<String> orphans = new java.util.HashSet<>();
+
     RedirectTransformer(ClassLoader loader) {
+        readStubs(loader);
         for (String shimName : readShimList(loader)) {
             try {
                 register(Class.forName(shimName, false, loader));
             } catch (ClassNotFoundException | LinkageError e) {
                 throw new IllegalStateException("Cannot load shim class " + shimName, e);
             }
+        }
+    }
+
+    /**
+     * Lines of webshim-stubs.txt: {@code throw pkg.Cls}, {@code throw pkg.Cls.method}, {@code empty pkg.Cls.method}.
+     * {@code throw} bodies raise UnsupportedOperationException; {@code empty} bodies return immediately (void only).
+     */
+    private void readStubs(ClassLoader loader) {
+        try (InputStream in = loader.getResourceAsStream("webshim-stubs.txt")) {
+            if (in == null) return;
+            BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            String line;
+            while ((line = r.readLine()) != null) {
+                line = line.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                String[] parts = line.split("\\s+");
+                boolean kill = parts[0].equals("kill");
+                boolean doThrow = parts[0].equals("throw") || kill;
+                if (!doThrow && !parts[0].equals("empty")) throw new IllegalStateException("bad stub line: " + line);
+                String target = parts[1];
+                if (target.endsWith("*")) {
+                    prefixStubs.put(target.substring(0, target.length() - 1), doThrow);
+                    continue;
+                }
+                if (kill) orphans.add(target);
+                String cls = target;
+                String method = "*";
+                int paren = target.lastIndexOf('.');
+                // a method segment starts with a lower-case letter or '<' and follows the last '.'
+                if (paren > 0) {
+                    String tail = target.substring(paren + 1);
+                    if (tail.startsWith("<") || tail.startsWith("lambda$") || Character.isLowerCase(tail.charAt(0))) {
+                        cls = target.substring(0, paren);
+                        method = tail;
+                    }
+                }
+                stubs.computeIfAbsent(cls, k -> new HashMap<>()).put(method, doThrow);
+            }
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -125,9 +184,24 @@ final class RedirectTransformer implements ClassHolderTransformer {
     @Override
     public void transformClass(ClassHolder cls, ClassHolderTransformerContext context) {
         if (cls.getName().startsWith(SHIM_PACKAGE) || cls.getName().startsWith("org.teavm.")) return;
+        Map<String, Boolean> classStubs = stubs.get(cls.getName());
+        if (classStubs == null) {
+            for (Map.Entry<String, Boolean> e : prefixStubs.entrySet()) {
+                if (cls.getName().startsWith(e.getKey())) {
+                    classStubs = java.util.Collections.singletonMap("*", e.getValue());
+                    break;
+                }
+            }
+        }
+        if (orphans.contains(cls.getName())) cls.setParent("java.lang.Object");
         for (MethodHolder method : cls.getMethods()) {
             Program program = method.getProgram();
             if (program == null) continue;
+            if (classStubs != null) {
+                Boolean mode = classStubs.get(method.getName());
+                if (mode == null) mode = classStubs.get("*");
+                if (mode != null && replaceBody(method, mode)) continue;
+            }
             for (int b = 0; b < program.basicBlockCount(); b++) {
                 BasicBlock block = program.basicBlockAt(b);
                 if (block == null) continue;
@@ -141,17 +215,39 @@ final class RedirectTransformer implements ClassHolderTransformer {
     private void rewrite(InvokeInstruction inv, Program program, ClassHolderTransformerContext context) {
         MethodReference ref = inv.getMethod();
         if (ref.getName().equals("<init>")) {
+            if (resolves(ref, context)) return;
             Redirect r = constructorRedirects.get(key(ref));
-            if (r == null || (!r.force && resolves(ref, context))) return;
+            if (r == null) {
+                aliasSuperConstructor(inv, ref);
+                return;
+            }
             MethodReference target = r.target;
             Variable instance = inv.getInstance();
             if (instance == null) return;
             // drop `new Owner` that produced the instance; the factory call defines it instead
-            if (!deleteConstruct(program, instance, ref.getClassName())) return;
+            if (!deleteConstruct(program, instance, ref.getClassName())) {
+                aliasSuperConstructor(inv, ref);
+                return;
+            }
             inv.setMethod(target);
             inv.setType(InvocationType.SPECIAL);
             inv.setReceiver(instance);
             inv.setInstance(null);
+            return;
+        }
+        if (KILL_OWNERS.contains(ref.getClassName()) && !resolves(ref, context)) {
+            Variable self = inv.getInstance();
+            String k = kind(ref.getReturnType());
+            if (self != null) {
+                inv.setMethod(new MethodReference("web.shim.Unsupported", "kill" + k,
+                    ValueType.object("java.lang.Object"), returnType(ref.getReturnType())));
+                inv.setInstance(null);
+                inv.setArguments(self);
+            } else {
+                inv.setMethod(new MethodReference("web.shim.Unsupported", "killStatic" + k, returnType(ref.getReturnType())));
+                inv.setArguments(new Variable[0]);
+            }
+            inv.setType(InvocationType.SPECIAL);
             return;
         }
         if (inv.getInstance() == null) {
@@ -190,5 +286,71 @@ final class RedirectTransformer implements ClassHolderTransformer {
             }
         }
         return false;
+    }
+
+    private static String kind(ValueType t) {
+        if (t instanceof ValueType.Primitive) {
+            switch (((ValueType.Primitive) t).getKind()) {
+                case BOOLEAN: return "Z";
+                case BYTE: return "B";
+                case SHORT: return "S";
+                case CHARACTER: return "C";
+                case INTEGER: return "I";
+                case LONG: return "J";
+                case FLOAT: return "F";
+                case DOUBLE: return "D";
+                default: return "V";
+            }
+        }
+        if (t == ValueType.VOID) return "V";
+        return "L";
+    }
+
+    private static ValueType returnType(ValueType t) {
+        return kind(t).equals("L") ? ValueType.object("java.lang.Object") : t;
+    }
+
+    /** Replaces a method body with `throw new UnsupportedOperationException()` or an immediate return. */
+    private static boolean replaceBody(MethodHolder method, boolean doThrow) {
+        if (!doThrow && !method.getResultType().equals(ValueType.VOID)) return false;
+        Program p = new Program();
+        for (int i = 0; i <= method.parameterCount(); i++) p.createVariable();
+        BasicBlock block = p.createBasicBlock();
+        if (doThrow) {
+            Variable e = p.createVariable();
+            ConstructInstruction c = new ConstructInstruction();
+            c.setType("java.lang.UnsupportedOperationException");
+            c.setReceiver(e);
+            block.add(c);
+            InvokeInstruction init = new InvokeInstruction();
+            init.setType(InvocationType.SPECIAL);
+            init.setMethod(new MethodReference("java.lang.UnsupportedOperationException", "<init>", ValueType.VOID));
+            init.setInstance(e);
+            block.add(init);
+            RaiseInstruction raise = new RaiseInstruction();
+            raise.setException(e);
+            block.add(raise);
+        } else {
+            block.add(new ExitInstruction());
+        }
+        method.setProgram(p);
+        return true;
+    }
+
+    /**
+     * Constructors that cannot be replaced by a factory because they run as `super(...)` (e.g. a class extending
+     * Thread): retarget to a constructor TeaVM has, dropping the arguments it cannot take.
+     */
+    private static void aliasSuperConstructor(InvokeInstruction inv, MethodReference ref) {
+        if (!ref.getClassName().equals("java.lang.Thread")) return;
+        List<? extends Variable> args = inv.getArguments();
+        // Thread(ThreadGroup, Runnable, String[, long stackSize]) -> Thread(Runnable, String)
+        if (args.size() >= 3 && ref.parameterType(0).equals(ValueType.object("java.lang.ThreadGroup"))) {
+            Variable runnable = args.get(1);
+            Variable name = args.get(2);
+            inv.setMethod(new MethodReference("java.lang.Thread", "<init>",
+                ValueType.object("java.lang.Runnable"), ValueType.object("java.lang.String"), ValueType.VOID));
+            inv.setArguments(runnable, name);
+        }
     }
 }

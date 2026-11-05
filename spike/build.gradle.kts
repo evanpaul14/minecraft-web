@@ -19,10 +19,19 @@ val shims = sourceSets.create("shims") { java.srcDir("src/shims") }
 tasks.named<JavaCompile>(shims.compileJavaTaskName) {
     options.compilerArgs.addAll(listOf("--patch-module", "java.base=" + file("src/shims").absolutePath))
 }
-val shimsUnsupported = sourceSets.create("shimsUnsupported") { java.srcDir("src/shims-unsupported") } // sun.misc.*
-tasks.named<JavaCompile>(shimsUnsupported.compileJavaTaskName) {
-    options.compilerArgs.addAll(listOf("--patch-module", "jdk.unsupported=" + file("src/shims-unsupported").absolutePath))
+// One source set per patched JDK module (javac allows a single patched module per compilation).
+fun patchedModule(name: String, module: String, dir: String): SourceSet {
+    val set = sourceSets.create(name) { java.srcDir(dir) }
+    tasks.named<JavaCompile>(set.compileJavaTaskName) {
+        options.compilerArgs.addAll(listOf("--patch-module", module + "=" + file(dir).absolutePath))
+    }
+    return set
 }
+val shimsUnsupported = patchedModule("shimsUnsupported", "jdk.unsupported", "src/shims-unsupported") // sun.misc.*
+val shimsJfr = patchedModule("shimsJfr", "jdk.jfr", "src/shims-jfr")
+val shimsSql = patchedModule("shimsSql", "java.sql", "src/shims-sql")
+val shimsManagement = patchedModule("shimsManagement", "java.management", "src/shims-management")
+val shimsDesktop = patchedModule("shimsDesktop", "java.desktop", "src/shims-desktop") // javax.sound.sampled
 
 // Build-time TeaVM plugin that redirects missing JDK members to web.shim.* (see RedirectTransformer).
 val plugin = sourceSets.create("plugin")
@@ -42,6 +51,10 @@ dependencies {
     implementation(files(gameCp))
     implementation(shims.output)
     implementation(shimsUnsupported.output)
+    implementation(shimsJfr.output)
+    implementation(shimsSql.output)
+    implementation(shimsManagement.output)
+    implementation(shimsDesktop.output)
 }
 
 teavm.wasmGC {

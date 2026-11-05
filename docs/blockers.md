@@ -136,3 +136,17 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - **Audio:** `javax.sound.sampled.AudioFormat` (Phase 5), **management:** `ManagementFactory`/`MemoryMXBean`/`ThreadInfo`, **JFR:** `jdk.jfr.Event` (event classes).
 - **Concurrency leftovers:** `CountDownLatch`, `Semaphore`, `CopyOnWriteArraySet`, `ThreadPoolExecutor`, `StampedLock`, `AbstractOwnableSynchronizer`; also `StringJoiner`, `CRC32C`, `ExceptionInInitializerError`, `java.sql.Date`, `FileDescriptor`, `Process`/`ProcessBuilder`.
 - **Method gaps:** 29 on `java.lang` (mostly `Thread`/`Class`/`String` details), 15 in Netty, 19 in `java.nio`.
+
+## Iteration 5 (subsystem cuts): analysis passes
+- **Dependency analysis now completes with zero "not found" errors** (down from 37 classes / 59 methods at the first run, peaking at 78 / 93 while the frontier moved deeper).
+  The build then proceeds into code generation (about 8.5 min) and fails with an internal TeaVM `NullPointerException`; stack trace pending (`spike/build15.log`).
+- **Plugin additions:** `webshim-stubs.txt` (`throw` / `empty` / `kill` body replacement, `pkg.*` prefixes), generic cut of `VarHandle`/`MethodHandle`/`MethodHandles`/`MethodType`/`Lookup` calls
+  to `web.shim.Unsupported.kill*`, `super(...)` constructor aliasing for `Thread`.
+- **Subsystems cut by stub:** Netty NIO/epoll/kqueue/unix transports and socket configs, Netty native loader, log4j 1.x bridge, `Connection.connect`, HttpUtil downloads/ports, LAN ping/detect, Realms download/upload/ping,
+  `Crypt`, login key handling, SystemReport host introspection, pack-folder watcher, JFR profiler, narrator, ICU file mapping, Chase debug server/client.
+  All of these must be revisited in their phases (networking and crypto in 6, filesystem and watchers in 2/4, narrator and audio in 5).
+- **Shims added:** `jdk.jfr.Event` (never enabled), `java.sql.{Date,Time,Timestamp}`, `java.lang.management.*`, `javax.sound.sampled.{AudioFormat,AudioInputStream}`, socket/NIO channel types and exceptions,
+  `Process`/`ProcessBuilder`, security/crypto types (`Key`, `KeyPair`, `Signature`, `KeyFactory`, `X509EncodedKeySpec`, `Cipher`, `SecretKey`, `X509Certificate`), `CountDownLatch`, `Semaphore`, `StampedLock`,
+  `ThreadPoolExecutor`, `CopyOnWriteArraySet`, `StringJoiner`, `CRC32C`, `Thread$State`, `Spliterators$AbstractSpliterator`, file attribute views, `FileStore`, `PathMatcher`.
+- **Redirects added:** `Reader`/`BufferedReader` helpers, `String.lines`, multi-dim `Array.newInstance`, `ByteBuffer.slice(II)`, `Path.resolve(String,String...)`, `Files.*` extras, `FileSystem.getPathMatcher`,
+  `Inflater` ByteBuffer overloads, `UUID.nameUUIDFromBytes/version`, `Duration`/`TimeUnit` bridges, `URL.openConnection(Proxy)`, `Thread.onSpinWait/sleep(Duration)/getState`, `Math.fma(double)`.

@@ -305,6 +305,58 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
         return d;
     }
 
+    public <U> CompletableFuture<U> applyToEither(CompletionStage<? extends T> other, Function<? super T, U> fn) {
+        CompletableFuture<U> d = new CompletableFuture<>();
+        CompletableFuture<? extends T> o = other.toCompletableFuture();
+        Runnable first = () -> { };
+        onDone(() -> {
+            if (d.done) return;
+            if (error != null) d.finish(null, wrap(error)); else {
+                try { d.complete(fn.apply(value)); } catch (Throwable t) { d.finish(null, wrap(t)); }
+            }
+        });
+        o.onDone(() -> {
+            if (d.done) return;
+            if (o.error != null) d.finish(null, wrap(o.error)); else {
+                try { d.complete(fn.apply(o.value)); } catch (Throwable t) { d.finish(null, wrap(t)); }
+            }
+        });
+        return d;
+    }
+
+    public CompletableFuture<T> exceptionallyAsync(Function<Throwable, ? extends T> fn, Executor ex) {
+        CompletableFuture<T> d = new CompletableFuture<>();
+        onDone(() -> {
+            if (error == null) { d.complete(value); return; }
+            exec(ex, () -> {
+                try { d.complete(fn.apply(error)); } catch (Throwable t) { d.finish(null, wrap(t)); }
+            });
+        });
+        return d;
+    }
+
+    public CompletableFuture<T> exceptionallyAsync(Function<Throwable, ? extends T> fn) { return exceptionallyAsync(fn, null); }
+
+    public CompletableFuture<T> exceptionallyComposeAsync(Function<Throwable, ? extends CompletionStage<T>> fn, Executor ex) {
+        CompletableFuture<T> d = new CompletableFuture<>();
+        onDone(() -> {
+            if (error == null) { d.complete(value); return; }
+            exec(ex, () -> {
+                try {
+                    CompletableFuture<T> inner = fn.apply(error).toCompletableFuture();
+                    inner.onDone(() -> {
+                        if (inner.error != null) d.finish(null, wrap(inner.error)); else d.complete(inner.value);
+                    });
+                } catch (Throwable t) {
+                    d.finish(null, wrap(t));
+                }
+            });
+        });
+        return d;
+    }
+
+    public CompletableFuture<T> exceptionallyCompose(Function<Throwable, ? extends CompletionStage<T>> fn) { return exceptionallyComposeAsync(fn, null); }
+
     public String toString() {
         return super.toString() + (done ? (error != null ? "[Completed exceptionally: " + error + "]" : "[Completed normally]") : "[Not completed]");
     }

@@ -21,6 +21,7 @@ public final class java_util_Locale {
         return new Locale(lang, country);
     }
 
+    public static String getISO3Country(Locale self) { return self.getCountry(); }
     public static String getScript(Locale self) { return ""; }
     public static String getExtension(Locale self, char key) { return null; }
     public static Set<Character> getExtensionKeys(Locale self) { return Collections.emptySet(); }

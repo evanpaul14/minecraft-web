@@ -1,0 +1,64 @@
+# Bodies replaced at build time. `throw X` raises UnsupportedOperationException, `empty X` returns immediately (void only).
+# X is `pkg.Class` (every method, including <clinit>) or `pkg.Class.method` (every overload).
+
+# --- Netty fast paths built on VarHandle / Unsafe / Cleaner (pure-Java paths remain) ---
+throw io.netty.buffer.VarHandleByteBufferAccess
+throw io.netty.util.internal.RefCnt$VarHandleRefCnt
+throw io.netty.util.internal.VarHandleFactory
+throw io.netty.util.internal.CleanerJava24Linker
+throw io.netty.util.internal.CleanerJava25
+throw io.netty.util.internal.CleanerJava9
+throw io.netty.util.internal.CleanerJava9$1
+throw io.netty.util.internal.CleanerJava6
+empty io.netty.util.internal.PlatformDependent0.<clinit>
+
+# --- Networking: replaced by a WebSocket transport in Phase 6 ---
+throw net.minecraft.network.Connection.connect
+throw net.minecraft.util.HttpUtil.getAvailablePort
+throw net.minecraft.util.HttpUtil.isPortAvailable
+throw net.minecraft.util.HttpUtil.downloadFile
+throw net.minecraft.client.server.LanServerDetection$LanServerDetector
+throw com.mojang.realmsclient.client.FileDownload
+throw com.mojang.realmsclient.client.FileUpload
+throw com.mojang.realmsclient.client.worldupload.RealmsUploadWorldPacker.addFileToTarGz
+throw net.minecraft.server.commands.BanIpCommands.banIpOrName
+
+# --- Crypto used only for online login (Phase 6) ---
+throw net.minecraft.util.Crypt
+throw net.minecraft.server.network.ServerLoginPacketListenerImpl.handleKey
+
+# --- Host introspection / filesystem watching / diagnostics ---
+throw net.minecraft.SystemReport.printJvmFlags
+throw net.minecraft.SystemReport.putSpaceForPath
+throw net.minecraft.SystemReport.lambda$new$3
+throw net.minecraft.SystemReport.lambda$new$4
+throw net.minecraft.server.MinecraftServer.lambda$storeChunkIoError$0
+throw net.minecraft.client.Minecraft.archiveProfilingReport
+throw net.minecraft.client.gui.screens.packs.PackSelectionScreen$Watcher
+throw net.minecraft.util.filefix.FileFixerUpper.deleteDirectory
+throw com.mojang.text2speech.NarratorLinux
+
+# --- Netty transports that need real sockets / native code (Phase 6 supplies a WebSocket transport) ---
+throw io.netty.channel.nio.*
+throw io.netty.channel.socket.nio.*
+throw io.netty.channel.epoll.*
+throw io.netty.channel.kqueue.*
+throw io.netty.channel.unix.*
+throw io.netty.channel.DefaultFileRegion
+throw io.netty.util.internal.NativeLibraryLoader*
+throw io.netty.util.internal.logging.Log4JLogger*
+
+# --- log4j-api OSGi probing and a Spliterator subclass TeaVM cannot extend ---
+throw org.apache.logging.log4j.util.OsgiServiceLocator
+kill org.apache.logging.log4j.util.ServiceLoaderUtil$ServiceLoaderSpliterator
+
+# --- ICU memory-maps data files; use classpath resources ---
+throw com.ibm.icu.impl.ICUBinary.mapFile
+
+# --- Socket-based helpers and netty socket configs ---
+throw io.netty.channel.socket.DefaultSocketChannelConfig
+throw io.netty.channel.socket.DefaultServerSocketChannelConfig
+throw net.minecraft.server.chase.ChaseServer
+throw net.minecraft.server.chase.ChaseClient
+throw com.mojang.realmsclient.client.Ping
+throw net.minecraft.client.server.LanServerPinger

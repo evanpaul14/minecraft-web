@@ -16,6 +16,10 @@ public abstract class FileChannel implements AutoCloseable {
 
     protected FileChannel() {}
 
+    public static FileChannel open(java.nio.file.Path path, java.nio.file.OpenOption... options) throws IOException {
+        throw new UnsupportedOperationException("FileChannel.open: file channels are not implemented on the web yet");
+    }
+
     public abstract int read(ByteBuffer dst) throws IOException;
     public abstract int write(ByteBuffer src) throws IOException;
     public abstract long position() throws IOException;
@@ -26,6 +30,11 @@ public abstract class FileChannel implements AutoCloseable {
     public abstract ByteBuffer map(MapMode mode, long position, long size) throws IOException;
     public abstract FileLock lock() throws IOException;
     public abstract FileLock tryLock() throws IOException;
+    public abstract int read(ByteBuffer dst, long position) throws IOException;
+    public abstract int write(ByteBuffer src, long position) throws IOException;
+    public abstract long transferTo(long position, long count, WritableByteChannel target) throws IOException;
+    public abstract FileLock lock(long position, long size, boolean shared) throws IOException;
+    public abstract FileLock tryLock(long position, long size, boolean shared) throws IOException;
     public abstract void close() throws IOException;
     public abstract boolean isOpen();
 }

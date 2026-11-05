@@ -50,6 +50,14 @@ public class InetAddress implements java.io.Serializable {
         return sb.toString();
     }
 
+    public boolean isAnyLocalAddress() { return addr != null && addr.length == 4 && addr[0] == 0 && addr[1] == 0 && addr[2] == 0 && addr[3] == 0; }
+    public boolean isMulticastAddress() { return addr != null && addr.length == 4 && (addr[0] & 0xf0) == 0xe0; }
+    public boolean isLinkLocalAddress() { return addr != null && addr.length == 4 && (addr[0] & 0xff) == 169 && (addr[1] & 0xff) == 254; }
+    public boolean isSiteLocalAddress() {
+        if (addr == null || addr.length != 4) return false;
+        int a = addr[0] & 0xff, b = addr[1] & 0xff;
+        return a == 10 || (a == 172 && (b & 0xf0) == 16) || (a == 192 && b == 168);
+    }
     public boolean isLoopbackAddress() { return addr != null && addr.length == 4 && addr[0] == 127; }
 
     public String toString() { return (host != null ? host : "") + "/" + getHostAddress(); }

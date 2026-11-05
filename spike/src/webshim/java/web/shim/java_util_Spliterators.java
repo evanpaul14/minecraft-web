@@ -8,6 +8,8 @@ import java.util.Spliterator;
 public final class java_util_Spliterators {
     private java_util_Spliterators() {}
 
+    public static <T> Spliterator<T> emptySpliterator() { return java.util.Collections.<T>emptyList().spliterator(); }
+
     public static <T> Iterator<T> iterator(Spliterator<? extends T> spliterator) {
         return new Iterator<T>() {
             private boolean ready;
