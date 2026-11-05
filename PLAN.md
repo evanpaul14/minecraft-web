@@ -78,5 +78,5 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 0 is done (see `docs/blockers.md`, iterations 1-7): TeaVM WasmGC compiles the whole game, the module validates and loads, and `Main.main` starts.
-Phase 1: fix the first runtime failure (`joptsimple` `Reflection.findConverter` rejects `java.io.File`: supply reflection metadata or bypass option parsing), then iterate with `spike/harness/run-node.cjs` until startup reaches window/renderer creation.
+Phase 1 in progress (see `docs/blockers.md`, iteration 9): the jar-provider crash is fixed; "Pre-bootstrap" now fails with an NPE of unknown origin.
+Next: get symbolized stack traces (debug info or name section) to locate the NPE, then silence the stubbed `SystemReport` probes and LWJGL platform detection, and iterate until startup reaches window/renderer creation.

@@ -174,3 +174,15 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
   - coroutine transformation block types in "optimized" wrappers are now nullable (TeaVM patch), fixing a non-null vs nullable mismatch in async-split functions.
 - **Harness:** `spike/harness/run-node.cjs` (`node --stack-size=8000 harness/run-node.cjs`) and `index.html` for Chrome. The module loads in 1.8 s and `Main.main` runs; slf4j shim output reaches the console.
 - **First runtime failure:** `joptsimple.internal.Reflection.findConverter` throws `class java.io.File is not a value type` from `Main.main` (option parser needs reflective `valueOf`/constructor lookup). Next: replace the option parsing or supply reflection metadata for the converter types.
+
+## Iteration 8 (Phase 1): option parsing passes, first game-level crash
+- `joptsimple.internal.Reflection.findConverter` and `Messages.message` are force-redirected (`web.shim.joptsimple_internal_*`): converters are chosen by class name (String, numbers, Boolean, File, Path); messages report the key plus arguments since there is no `ResourceBundle`.
+- The earlier "File is not a value type" failure is gone. The next exit was `MissingRequiredOptionsException [accessToken, version]`, which was just the harness passing no args. `run-node.cjs` now passes `--version 26.3 --accessToken 0 --gameDir /game --assetsDir /game/assets`.
+- **Now:** `Main` runs to a "Pre-bootstrap" crash report (crash handler works). Cause: `IllegalStateException: No jar file system provider found`, i.e. vanilla resource access via `FileSystems.newFileSystem(jar)`. This is the classpath-resources / virtual filesystem item.
+- Noise to clean up (all `UnsupportedOperationException` from stubs): `SystemReport` memory/hardware/software/JVM flags, `Modules`, and `SDL Platform: Unknown platform: TeaVM` (LWJGL platform detection).
+- Full rebuild is about 11 min; harness-only changes need no rebuild.
+
+## Iteration 9 (Phase 1): jar provider placeholder
+- `Util.<clinit>` looked up the `jar` `FileSystemProvider`; `web.shim.java_nio_file_spi_FileSystemProvider` now overrides `installedProviders()` with a placeholder `jar` provider that throws on use. Build 8 min, exit 0.
+- **The "No jar file system provider" crash is gone.** The "Pre-bootstrap" crash report remains, now with `NullPointerException` as the cause. The stack frames are all `Throwable$FakeClass.fakeMethod` (no debug names), so the NPE source is not yet known.
+- Next: make the NPE locatable (debug info or name section in the build, or log markers around the `Main` pre-bootstrap calls), then fix it.
