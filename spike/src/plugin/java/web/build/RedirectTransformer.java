@@ -166,7 +166,9 @@ final class RedirectTransformer implements ClassHolderTransformer {
             }
             Redirect redirect = new Redirect(target, force);
             staticRedirects.put(key(new MethodReference(owner, name, concat(params, ret))), redirect);
-            if (params.length > 0 && params[0].equals(ValueType.object(owner))) {
+            // A forced shim may take the receiver as Object when the owner class is not accessible from web.shim.
+            if (params.length > 0 && (params[0].equals(ValueType.object(owner))
+                || (force && params[0].equals(ValueType.object("java.lang.Object"))))) {
                 ValueType[] rest = new ValueType[params.length - 1];
                 System.arraycopy(params, 1, rest, 0, rest.length);
                 instanceRedirects.put(key(new MethodReference(owner, name, concat(rest, ret))), redirect);

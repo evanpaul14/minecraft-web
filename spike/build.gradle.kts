@@ -67,13 +67,13 @@ dependencies {
 }
 
 teavm.wasmGC {
-    mainClass = "net.minecraft.client.main.Main"
-    outputDir = layout.buildDirectory.dir("web").get().asFile
+    mainClass = (findProperty("probe") as String?) ?: "net.minecraft.client.main.Main"
+    outputDir = layout.buildDirectory.dir(if (findProperty("probe") != null) "probe" else "web").get().asFile
     obfuscated = false
     // Fast feedback while the compat layer is incomplete: the build only needs to reach
     // the dependency-analysis errors, so skip precision and debug output.
     fastGlobalAnalysis = true
-    debugInformation = false
+    debugInformation = true
     sourceMap = false
     optimization = org.teavm.gradle.api.OptimizationLevel.NONE
 }

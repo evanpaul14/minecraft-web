@@ -186,3 +186,16 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - `Util.<clinit>` looked up the `jar` `FileSystemProvider`; `web.shim.java_nio_file_spi_FileSystemProvider` now overrides `installedProviders()` with a placeholder `jar` provider that throws on use. Build 8 min, exit 0.
 - **The "No jar file system provider" crash is gone.** The "Pre-bootstrap" crash report remains, now with `NullPointerException` as the cause. The stack frames are all `Throwable$FakeClass.fakeMethod` (no debug names), so the NPE source is not yet known.
 - Next: make the NPE locatable (debug info or name section in the build, or log markers around the `Main` pre-bootstrap calls), then fix it.
+
+## Iteration 10 (Phase 1): symbolized stack traces; three runtime bugs fixed
+- **Symbolized traces:** `debugInformation = true` writes `mcweb-spike.wasm.teadbg`. Extract `org/teavm/backend/wasm/deobfuscator.wasm` from `teavm-wasm-gc-deobfuscator-0.16.0.jar` to
+  `build/web/wasm-gc/mcweb-spike.wasm-deobfuscator.wasm`; `run-node.cjs` passes `stackDeobfuscator: {enabled, infoLocation: 'external'}` and sets `Error.stackTraceLimit = 200` (the default 10 truncated the Java frames).
+- **Probe builds:** `gradle generateWasmGC -Pprobe=web.probe.Probe` builds `src/main/java/web/probe/Probe.java` into `build/probe` (`harness/run-probe.cjs`). It must call `Main.main` so the reachable set
+  matches the full build; a small closure alone fails wasm validation (another TeaVM bug, not chased).
+- **The pre-bootstrap NPE:** `ResourceKey.VALUES` is a Guava `MapMaker().weakValues()` map whose `computeIfAbsent` returns null here, so every `Registries.*` key was null. `web.shim.com_google_common_collect_MapMaker`
+  makes `weakValues()` a no-op (values held strongly).
+- **`WeakReference(null)`:** JS `WeakRef` rejects null (`RecipeCache`). Handled by wrapping `imports.teavm.createWeakRef` in the harness; the browser page needs the same wrapper.
+- **Guava `AbstractFutureState`:** `Class.forName("java.lang.invoke.VarHandle")` succeeds, then the VarHandle helper's `<clinit>` throws outside any try/catch. `tryMakeVarHandleAtomicHelper` is now redirected to return null
+  (Guava falls back to its guarded helpers). `RedirectTransformer` accepts an `Object` receiver for forced shims whose owner class is package-private.
+- **Now:** `Blocks` bootstrap passes. `Language.<clinit>` fails with an NPE in `InputStreamReader.fillBuffer`: `getResourceAsStream("/assets/minecraft/lang/en_us.json")` returns null. This is the
+  classpath-resource item: game jar resources (lang, models, tags, data packs) need to be embedded or served through a virtual filesystem / `Class.getResourceAsStream` shim.

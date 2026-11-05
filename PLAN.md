@@ -78,5 +78,6 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 1 in progress (see `docs/blockers.md`, iteration 9): the jar-provider crash is fixed; "Pre-bootstrap" now fails with an NPE of unknown origin.
-Next: get symbolized stack traces (debug info or name section) to locate the NPE, then silence the stubbed `SystemReport` probes and LWJGL platform detection, and iterate until startup reaches window/renderer creation.
+Phase 1 in progress (see `docs/blockers.md`, iteration 10): symbolized stack traces work and bootstrap now reaches `Language.<clinit>`.
+Next: implement `Class.getResourceAsStream`/`ClassLoader.getResource*` over game-jar resources (fetched or embedded), starting with `/assets/minecraft/lang/en_us.json`, then continue past Bootstrap
+to window/renderer creation.

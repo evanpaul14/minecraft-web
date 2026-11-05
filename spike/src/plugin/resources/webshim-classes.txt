@@ -45,3 +45,5 @@ web.shim.com_mojang_jtracy_TracyBindings
 web.shim.joptsimple_internal_Reflection
 web.shim.joptsimple_internal_Messages
 web.shim.java_nio_file_spi_FileSystemProvider
+web.shim.com_google_common_collect_MapMaker
+web.shim.com_google_common_util_concurrent_AbstractFutureState$VarHandleAtomicHelperMaker
