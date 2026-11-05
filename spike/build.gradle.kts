@@ -55,6 +55,8 @@ tasks.named<JavaCompile>(webshim.compileJavaTaskName) {
 dependencies {
     "pluginCompileOnly"("org.teavm:teavm-core:0.16.0")
     "webshimCompileOnly"(files(gameCp))
+    "webshimCompileOnly"("org.teavm:teavm-jso-apis:0.16.0")
+    "webshimCompileOnly"("org.teavm:teavm-jso:0.16.0")
     implementation(plugin.output)
     implementation(webshim.output)
     implementation(files(gameCp))

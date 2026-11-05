@@ -78,6 +78,6 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 1 in progress (see `docs/blockers.md`, iteration 10): symbolized stack traces work and bootstrap now reaches `Language.<clinit>`.
-Next: implement `Class.getResourceAsStream`/`ClassLoader.getResource*` over game-jar resources (fetched or embedded), starting with `/assets/minecraft/lang/en_us.json`, then continue past Bootstrap
-to window/renderer creation.
+Phase 1 in progress (see `docs/blockers.md`, iteration 11): classpath resources work and `Bootstrap`/`Language` complete.
+Next: get past `ClientBootstrap.bootstrap` (LWJGL `Platform` reports `Unknown platform: TeaVM` via `VulkanFeatureSets`); stub or bypass the LWJGL struct layer,
+then continue to window/renderer creation.

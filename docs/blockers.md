@@ -199,3 +199,12 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
   (Guava falls back to its guarded helpers). `RedirectTransformer` accepts an `Object` receiver for forced shims whose owner class is package-private.
 - **Now:** `Blocks` bootstrap passes. `Language.<clinit>` fails with an NPE in `InputStreamReader.fillBuffer`: `getResourceAsStream("/assets/minecraft/lang/en_us.json")` returns null. This is the
   classpath-resource item: game jar resources (lang, models, tags, data packs) need to be embedded or served through a virtual filesystem / `Class.getResourceAsStream` shim.
+
+## Iteration 11 (Phase 1): classpath resources; Bootstrap passes
+- **Resources:** `Class/ClassLoader.getResourceAsStream` (and `getSystemResourceAsStream`) are force-redirected to `web.shim.Resources`, which calls `globalThis.mcwebResource(path)` (returns `Int8Array|null`).
+  The node harness serves it from `build/jar-extract` (`unzip 26.3.jar -d build/jar-extract`); the browser page will need a fetch/OPFS-backed equivalent. `MCWEB_TRACE_RES=1` logs lookups.
+- **Logger recursion:** the game replaces `System.out/err` with `LoggedPrintStream` (logs via slf4j); `WebLogger` printed to `System.out`, recursing until OOM at the 2 GB default heap. It now writes to `console` via JSO.
+- **Memory:** block-state/VoxelShape bootstrap is heavy in the unoptimized build; run node with `--max-old-space-size=8000` (about 30 s).
+- **Debug aid:** `MCWEB_PAUSE_MS` in `run-node.cjs` is unreliable for stuck wasm; `node --prof` plus `--prof-process` worked to find hot code.
+- **Now:** `Bootstrap` and `Language` pass. `ClientBootstrap.bootstrap` -> `VulkanFeatureSets` -> LWJGL `Platform.<clinit>` throws `LinkageError: Unknown platform: TeaVM`.
+  Next: stub LWJGL platform/struct layer (or drop the Vulkan/OpenGL backends from the client bootstrap path) so `Main` proceeds toward window creation.
