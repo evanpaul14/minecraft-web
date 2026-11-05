@@ -12,9 +12,9 @@ fi
 REPO=build/teavm-repo/org/teavm/teavm-core/$VER
 OUT=build/teavm-patch-classes
 mkdir -p "$REPO" "$OUT"
-CP="$JAR:$(find "$G/org.teavm" -name 'teavm-relocated-libs-*0.16.0.jar' | tr '\n' ':')"
-javac -nowarn --release 17 -cp "$CP" -d "$OUT" teavm-patch/src/org/teavm/backend/wasm/vtable/WasmGCVirtualTableBuilder.java
+CP="$JAR:$(find "$G/org.teavm" -name 'teavm-interop-0.16.0.jar' | head -1):$(find "$G/org.teavm" -name 'teavm-relocated-libs-*0.16.0.jar' | tr '\n' ':')"
+javac -nowarn --release 17 -cp "$CP" -d "$OUT" teavm-patch/src/org/teavm/backend/wasm/vtable/WasmGCVirtualTableBuilder.java teavm-patch/src/org/teavm/backend/wasm/generate/classes/WasmGCClassGenerator.java teavm-patch/src/org/teavm/backend/wasm/transformation/CoroutineTransformation.java
 cp "$JAR" "$REPO/teavm-core-$VER.jar"
-(cd "$OUT" && jar uf "../teavm-repo/org/teavm/teavm-core/$VER/teavm-core-$VER.jar" org/teavm/backend/wasm/vtable/*.class)
+(cd "$OUT" && jar uf "../teavm-repo/org/teavm/teavm-core/$VER/teavm-core-$VER.jar" org/teavm/backend/wasm/vtable/*.class org/teavm/backend/wasm/generate/classes/WasmGCClassGenerator*.class org/teavm/backend/wasm/transformation/CoroutineTransformation*.class)
 awk -v v="$VER" 'NR==12 && /<version>/ {sub(/0\.16\.0/, v)} {print}' "$POM" > "$REPO/teavm-core-$VER.pom"
 echo "patched teavm-core written to build/teavm-repo ($VER)"

@@ -183,6 +183,16 @@ final class RedirectTransformer implements ClassHolderTransformer {
 
     @Override
     public void transformClass(ClassHolder cls, ClassHolderTransformerContext context) {
+        if (cls.getName().equals("org.teavm.runtime.Fiber$PlatformObject")
+            || cls.getName().equals("org.teavm.runtime.Fiber$PlatformFunction")
+            || cls.getName().equals("org.teavm.runtime.Fiber$PlatformException")) {
+            // WasmGC maps these to anyref/funcref/exnref, so their constructors (which call Object.<init> on `this`)
+            // fail validation whenever something makes them reachable (here: reflection metadata over the whole game).
+            for (MethodHolder m : cls.getMethods()) {
+                if (m.getName().equals("<init>") && m.getProgram() != null) replaceBody(m, false);
+            }
+            return;
+        }
         if (cls.getName().startsWith(SHIM_PACKAGE) || cls.getName().startsWith("org.teavm.")) return;
         Map<String, Boolean> classStubs = stubs.get(cls.getName());
         if (classStubs == null) {
@@ -196,7 +206,10 @@ final class RedirectTransformer implements ClassHolderTransformer {
         if (orphans.contains(cls.getName())) cls.setParent("java.lang.Object");
         for (MethodHolder method : cls.getMethods()) {
             Program program = method.getProgram();
-            if (program == null) continue;
+            if (program == null) {
+                stubNative(cls, method);
+                continue;
+            }
             if (classStubs != null) {
                 Boolean mode = classStubs.get(method.getName());
                 if (mode == null) mode = classStubs.get("*");
@@ -248,11 +261,16 @@ final class RedirectTransformer implements ClassHolderTransformer {
                 inv.setArguments(new Variable[0]);
             }
             inv.setType(InvocationType.SPECIAL);
+            // The kill stub returns Object; WasmGC validation rejects it where e.g. a MethodHandles$Lookup is expected.
+            castResult(inv, program, ref.getReturnType());
             return;
         }
         if (inv.getInstance() == null) {
             Redirect r = staticRedirects.get(key(ref));
-            if (r != null && (r.force || !resolves(ref, context))) inv.setMethod(r.target);
+            if (r != null && (r.force || !resolves(ref, context))) {
+                inv.setMethod(r.target);
+                castResult(inv, program, ref.getReturnType());
+            }
         } else {
             Redirect r = instanceRedirects.get(key(ref));
             if (r != null && (r.force || !resolves(ref, context))) {
@@ -264,8 +282,29 @@ final class RedirectTransformer implements ClassHolderTransformer {
                 inv.setType(InvocationType.SPECIAL);
                 inv.setInstance(null);
                 inv.setArguments(args.toArray(new Variable[0]));
+                castResult(inv, program, ref.getReturnType());
             }
         }
+    }
+
+    /**
+     * Shims may return Object for types TeaVM lacks; WasmGC validation rejects an Object where e.g. a
+     * MethodHandles$Lookup is expected, so cast the redirected call's result back to the original return type.
+     */
+    private static void castResult(InvokeInstruction inv, Program program, ValueType original) {
+        if (inv.getReceiver() == null || !(original instanceof ValueType.Object)
+            || ((ValueType.Object) original).getClassName().equals("java.lang.Object")) return;
+        ValueType actual = inv.getMethod().getReturnType();
+        if (actual.equals(original)) return;
+        Variable tmp = program.createVariable();
+        Variable receiver = inv.getReceiver();
+        inv.setReceiver(tmp);
+        org.teavm.model.instructions.CastInstruction cast = new org.teavm.model.instructions.CastInstruction();
+        cast.setValue(tmp);
+        cast.setReceiver(receiver);
+        cast.setTargetType(original);
+        cast.setWeak(true);
+        inv.insertNext(cast);
     }
 
     private static boolean resolves(MethodReference ref, ClassHolderTransformerContext context) {
@@ -308,6 +347,45 @@ final class RedirectTransformer implements ClassHolderTransformer {
 
     private static ValueType returnType(ValueType t) {
         return kind(t).equals("L") ? ValueType.object("java.lang.Object") : t;
+    }
+
+    /**
+     * Native methods of third-party classes (LWJGL, JNI bridges...) have no WASM implementation. Give them a body
+     * that throws UnsupportedOperationException("native: Cls.method") so the build completes and the first
+     * runtime use names the offender. Phase 1/3 replace the ones that matter with real shims.
+     */
+    private static void stubNative(ClassHolder cls, MethodHolder method) {
+        if (!method.hasModifier(org.teavm.model.ElementModifier.NATIVE)) return;
+        String n = cls.getName();
+        if (n.startsWith("java.") || n.startsWith("javax.") || n.startsWith("jdk.") || n.startsWith("sun.")) return;
+        if (method.getAnnotations().get("org.teavm.interop.Import") != null
+            || method.getAnnotations().get("org.teavm.jso.JSBody") != null
+            || method.getAnnotations().get("org.teavm.jso.JSMethod") != null) return;
+        Program p = new Program();
+        for (int i = 0; i <= method.parameterCount(); i++) p.createVariable();
+        BasicBlock block = p.createBasicBlock();
+        Variable e = p.createVariable();
+        Variable msg = p.createVariable();
+        ConstructInstruction c = new ConstructInstruction();
+        c.setType("java.lang.UnsupportedOperationException");
+        c.setReceiver(e);
+        block.add(c);
+        org.teavm.model.instructions.StringConstantInstruction s = new org.teavm.model.instructions.StringConstantInstruction();
+        s.setConstant("native: " + n + "." + method.getName());
+        s.setReceiver(msg);
+        block.add(s);
+        InvokeInstruction init = new InvokeInstruction();
+        init.setType(InvocationType.SPECIAL);
+        init.setMethod(new MethodReference("java.lang.UnsupportedOperationException", "<init>",
+            ValueType.object("java.lang.String"), ValueType.VOID));
+        init.setInstance(e);
+        init.setArguments(msg);
+        block.add(init);
+        RaiseInstruction raise = new RaiseInstruction();
+        raise.setException(e);
+        block.add(raise);
+        method.getModifiers().remove(org.teavm.model.ElementModifier.NATIVE);
+        method.setProgram(p);
     }
 
     /** Replaces a method body with `throw new UnsupportedOperationException()` or an immediate return. */

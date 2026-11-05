@@ -163,3 +163,14 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - **Result:** all 16.7k classes / 99k methods compile and `mcweb-spike.wasm` is emitted (211 MB, unoptimized, no debug info; size work belongs to Phase 7). Gradle still reports failure because 335 native methods have
   no `@Import`: `org.lwjgl.system.JNI` (110), `LibFFI` (42), the OpenGL bindings `GL11C`..`GL45C` (about 100), CoreFoundation/DynamicLinkLoader/Win/Linux loaders, VMA, STB, `MemoryAccessJNI`, `ThreadLocalUtil`, and
   `ca.weblite.objc.RuntimeUtils`. These are the LWJGL stubs scheduled for Phase 1; the OpenGL and Vulkan sets disappear once the WebGPU backend (Phase 3) replaces them.
+
+## Iteration 7: native stubs, valid module, first boot in Node
+- **Native methods:** `RedirectTransformer.stubNative` gives every native method of a non-JDK class a body that throws `UnsupportedOperationException("native: Cls.method")`. Gradle now exits 0; the first runtime use names the offender.
+- **V8 function size cap:** V8 rejects wasm functions over 7,654,321 bytes. `teavm@initializer` was 8.7 MB. `teavm-patch` now emits per-class init into `teavm@initChunkN` functions (250 classes or 1500 entries each); the initializer is 388 KB.
+- **Validation errors fixed** (V8 reports one per build; `wasm-opt --all-features x.wasm -o /dev/null` lists all of them in 16 s, use it after every build):
+  - redirected calls returning `Object` where a typed value is expected (`MethodHandles.lookup()` into `Callback$Descriptor`): the plugin casts redirect results back to the declared type;
+  - `ScheduledThreadPoolExecutor` shim now extends the `ThreadPoolExecutor` shim; added `Inet4Address` and `java.security.Permission` shims (`RuntimePermission` extends it);
+  - `Fiber$PlatformObject/Function/Exception` are anyref/funcref/exnref in WasmGC: their constructors are emptied and reflection no longer generates instantiators for them (TeaVM patch);
+  - coroutine transformation block types in "optimized" wrappers are now nullable (TeaVM patch), fixing a non-null vs nullable mismatch in async-split functions.
+- **Harness:** `spike/harness/run-node.cjs` (`node --stack-size=8000 harness/run-node.cjs`) and `index.html` for Chrome. The module loads in 1.8 s and `Main.main` runs; slf4j shim output reaches the console.
+- **First runtime failure:** `joptsimple.internal.Reflection.findConverter` throws `class java.io.File is not a value type` from `Main.main` (option parser needs reflective `valueOf`/constructor lookup). Next: replace the option parsing or supply reflection metadata for the converter types.

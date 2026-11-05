@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>mcweb harness</title>
+<style>body{background:#111;color:#ddd;font:13px monospace;margin:1em}pre{white-space:pre-wrap}</style>
+<h3>mcweb headless boot</h3>
+<pre id="out"></pre>
+<script src="teavm-runtime.js"></script>
+<script>
+const out = document.getElementById('out');
+const log = (...a) => { out.textContent += a.join(' ') + '\n'; };
+window.mcLog = [];
+for (const k of ['log', 'warn', 'error']) {
+  const orig = console[k].bind(console);
+  console[k] = (...a) => { window.mcLog.push(k + ': ' + a.join(' ')); log(k + ':', ...a); orig(...a); };
+}
+window.addEventListener('error', e => log('window error:', e.message));
+window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e.reason && (e.reason.stack || e.reason)));
+(async () => {
+  const t0 = performance.now();
+  log('loading wasm...');
+  const teavm = await TeaVM.wasmGC.load('../build/web/wasm-gc/mcweb-spike.wasm');
+  log('loaded in', ((performance.now() - t0) / 1000).toFixed(1), 's; exports:', Object.keys(teavm.exports).join(','));
+  window.teavm = teavm;
+  try {
+    await teavm.exports.main([]);
+    log('main returned');
+  } catch (e) {
+    log('main threw:', e && (e.message || e), '\n', e && e.stack);
+  }
+})();
+</script>

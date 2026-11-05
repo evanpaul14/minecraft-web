@@ -1,7 +1,5 @@
 package java.lang;
 
-public final class RuntimePermission {
-    private final String name;
-    public RuntimePermission(String name) { this.name = name; }
-    public String getName() { return name; }
+public final class RuntimePermission extends java.security.Permission {
+    public RuntimePermission(String name) { super(name); }
 }

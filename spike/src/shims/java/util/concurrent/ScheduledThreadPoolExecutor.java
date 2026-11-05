@@ -4,9 +4,9 @@ package java.util.concurrent;
  * Web shim: delays are ignored and periodic tasks run exactly once, immediately.
  * TODO(phase 4): real timer-driven scheduling.
  */
-public class ScheduledThreadPoolExecutor extends InlineExecutorService implements ScheduledExecutorService {
-    public ScheduledThreadPoolExecutor(int corePoolSize) {}
-    public ScheduledThreadPoolExecutor(int corePoolSize, ThreadFactory threadFactory) {}
+public class ScheduledThreadPoolExecutor extends ThreadPoolExecutor implements ScheduledExecutorService {
+    public ScheduledThreadPoolExecutor(int corePoolSize) { super(corePoolSize, Integer.MAX_VALUE, 0L, TimeUnit.NANOSECONDS, null); }
+    public ScheduledThreadPoolExecutor(int corePoolSize, ThreadFactory threadFactory) { super(corePoolSize, Integer.MAX_VALUE, 0L, TimeUnit.NANOSECONDS, null, threadFactory); }
 
     private static final class Scheduled<V> extends FutureTask<V> implements ScheduledFuture<V> {
         Scheduled(Callable<V> c) { super(c); }
