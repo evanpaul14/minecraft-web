@@ -4,3 +4,5 @@ spike/.gradle/
 spike/build*.log
 spike/time*.log
 spike/classpath.txt
+spike/run*.log
+spike/probe*.log
