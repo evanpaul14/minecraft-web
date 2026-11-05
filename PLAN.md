@@ -78,5 +78,5 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 1 in progress (see `docs/blockers.md`, iteration 15): window and input are redirected to a JS-backed shim (`web.shim.WebHost`, `harness/web-host.js`). `Minecraft.<init>` now passes monitor setup and stops at `GlBackend.loadLibrary` (OpenGL/Vulkan backend selection).
-Next: stub the backend choice so `Minecraft.<init>` reaches `new Window` (needs a `GpuBackend`; a placeholder WebGPU backend object), then test input in the browser harness. Also look at the Node crash after the crash report (deep `Fiber.push` recursion).
+Phase 1/3 in progress (see `docs/blockers.md`, iteration 16): backend selection is redirected to a placeholder `web.shim.WebGpuBackend`/`WebGpuDevice`; `RenderSystem.initRenderer` and `new Window` pass. `Minecraft.<init>` now stops at `GpuDevice.createSurface`.
+Next: implement a `GpuSurface` over the canvas's WebGPU context (configure/acquire/present, initially just clearing), then textures and the command encoder. Also look at the Node crash after the crash report (deep `Fiber.push` recursion).
