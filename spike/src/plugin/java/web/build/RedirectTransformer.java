@@ -196,6 +196,10 @@ final class RedirectTransformer implements ClassHolderTransformer {
             }
             return;
         }
+        if (cls.getName().equals("org.teavm.runtime.Fiber")) {
+            redirectFiberGrowth(cls);
+            return;
+        }
         if (cls.getName().startsWith(SHIM_PACKAGE) && !cls.getName().startsWith(ACCESS_PACKAGE)) {
             rewriteAccessCalls(cls, context);
             return;
@@ -217,6 +221,15 @@ final class RedirectTransformer implements ClassHolderTransformer {
                 stubNative(cls, method);
                 continue;
             }
+            if (isObjectVirtual(method)) {
+                // TeaVM's monitorEnter is a suspension point, and a virtual call is async when any override is. Synchronized
+                // overrides of fillInStackTrace/toString/equals/hashCode (Hashtable, Guava and fastutil Synchronized*, ICU
+                // DecimalFormat, game exceptions) therefore make `new Throwable` async (Class.getName -> StringBuilder ->
+                // toString). Fiber.push then needs Arrays.copyOf, which is async via the exception constructors: infinite
+                // recursion. These critical sections never suspend, so dropping the lock is safe on the cooperative scheduler.
+                method.getModifiers().remove(org.teavm.model.ElementModifier.SYNCHRONIZED);
+                stripMonitors(program);
+            }
             if (classStubs != null) {
                 Boolean mode = classStubs.get(method.getName());
                 if (mode == null) mode = classStubs.get("*");
@@ -229,6 +242,55 @@ final class RedirectTransformer implements ClassHolderTransformer {
                     if (insn instanceof InvokeInstruction) rewrite((InvokeInstruction) insn, program, context);
                 }
             }
+        }
+    }
+
+    /** Fiber.push(...) grows its value stacks with Arrays.copyOf; see web.shim.FiberGrow for why that must not suspend. */
+    private void redirectFiberGrowth(ClassHolder cls) {
+        for (MethodHolder method : cls.getMethods()) {
+            Program program = method.getProgram();
+            if (program == null) continue;
+            for (int b = 0; b < program.basicBlockCount(); b++) {
+                BasicBlock block = program.basicBlockAt(b);
+                if (block == null) continue;
+                for (Instruction insn : block) {
+                    if (!(insn instanceof InvokeInstruction)) continue;
+                    InvokeInstruction inv = (InvokeInstruction) insn;
+                    MethodReference ref = inv.getMethod();
+                    if (!ref.getClassName().equals("java.util.Arrays") || !ref.getName().equals("copyOf")
+                        || ref.parameterCount() != 2) continue;
+                    ValueType arg = ref.parameterType(0);
+                    String name;
+                    ValueType ret;
+                    if (arg.equals(ValueType.arrayOf(ValueType.INTEGER))) { name = "growInt"; ret = arg; }
+                    else if (arg.equals(ValueType.arrayOf(ValueType.LONG))) { name = "growLong"; ret = arg; }
+                    else if (arg.equals(ValueType.arrayOf(ValueType.FLOAT))) { name = "growFloat"; ret = arg; }
+                    else if (arg.equals(ValueType.arrayOf(ValueType.DOUBLE))) { name = "growDouble"; ret = arg; }
+                    else { name = "growObject"; arg = ValueType.arrayOf(ValueType.object("java.lang.Object")); ret = arg; }
+                    inv.setMethod(new MethodReference(SHIM_PACKAGE + "FiberGrow", name, arg, ValueType.INTEGER, ret));
+                    inv.setType(InvocationType.SPECIAL);
+                }
+            }
+        }
+    }
+
+    private static boolean isObjectVirtual(MethodHolder m) {
+        String n = m.getName();
+        int c = m.parameterCount();
+        return c == 0 && (n.equals("fillInStackTrace") || n.equals("toString") || n.equals("hashCode"))
+            || c == 1 && n.equals("equals");
+    }
+
+    private static void stripMonitors(Program program) {
+        for (int b = 0; b < program.basicBlockCount(); b++) {
+            BasicBlock block = program.basicBlockAt(b);
+            if (block == null) continue;
+            List<Instruction> dead = new ArrayList<>();
+            for (Instruction insn : block) {
+                if (insn instanceof org.teavm.model.instructions.MonitorEnterInstruction
+                    || insn instanceof org.teavm.model.instructions.MonitorExitInstruction) dead.add(insn);
+            }
+            for (Instruction insn : dead) insn.delete();
         }
     }
 
