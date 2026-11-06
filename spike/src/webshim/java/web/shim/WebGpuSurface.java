@@ -17,7 +17,7 @@ import java.util.function.BooleanSupplier;
 public final class WebGpuSurface implements GpuSurfaceBackend {
     private final BooleanSupplier vsync;
     private GpuSurface.Configuration config;
-    private boolean acquired, closed;
+    private boolean acquired, closed, blitted;
 
     WebGpuSurface(BooleanSupplier vsync) { this.vsync = vsync; }
 
@@ -39,12 +39,16 @@ public final class WebGpuSurface implements GpuSurfaceBackend {
         acquired = true;
     }
 
-    /** No-op until the GPUTexture mirror exists: the host only clears the canvas on present. */
-    @Override public void blitFromTexture(CommandEncoderBackend encoder, GpuTextureView source) {}
+    /** Uploads the source's CPU bytes if they changed and has the host draw it over the acquired surface texture. */
+    @Override public void blitFromTexture(CommandEncoderBackend encoder, GpuTextureView source) {
+        int id = ((WebGpuTexture) source.texture()).sync();
+        if (id >= 0) { WebHost.surfaceBlit(id); blitted = true; }
+    }
 
     @Override public void present() {
         if (!acquired) return;
         WebHost.surfacePresent();
+        blitted = false;
         ReloadDiagnostics.frame();
         acquired = false;
     }

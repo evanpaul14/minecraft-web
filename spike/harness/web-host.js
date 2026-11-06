@@ -84,12 +84,61 @@
     },
     surfaceAcquire() { if (host.gpuContext) host.surfaceTex = host.gpuContext.getCurrentTexture(); },
     surfacePresent() {
-      if (host.gpuContext && host.surfaceTex) {
+      if (host.gpuContext && host.surfaceTex && !host.surfaceBlitted) {
+        // Nothing was blitted this frame: clear so the canvas shows life.
         const enc = host.gpuDevice.createCommandEncoder();
         enc.beginRenderPass({ colorAttachments: [{ view: host.surfaceTex.createView(), clearValue: { r: 0.1, g: 0.1, b: 0.15, a: 1 }, loadOp: 'clear', storeOp: 'store' }] }).end();
         host.gpuDevice.queue.submit([enc.finish()]);
       }
       host.surfaceTex = null;
+      host.surfaceBlitted = false;
+    },
+
+    // GPU mirror of the backend's textures: handle -> GPUTexture. Java owns the bytes and calls texUpload when they change.
+    textures: new Map(), nextTex: 1, surfaceBlitted: false, blitPipe: null, blitSampler: null,
+    texCreate(fmt, w, h, layers, mips, label) {
+      if (host.headless || !host.gpuDevice) return -1;
+      const U = GPUTextureUsage;
+      const t = host.gpuDevice.createTexture({ label: label || undefined, format: fmt, size: [w, h, layers], mipLevelCount: mips,
+        usage: U.TEXTURE_BINDING | U.COPY_DST | U.COPY_SRC | U.RENDER_ATTACHMENT });
+      const id = host.nextTex++;
+      host.textures.set(id, t);
+      return id;
+    },
+    texUpload(id, mip, w, h, layers, bytesPerRow, data) {
+      const t = host.textures.get(id);
+      if (!t) return;
+      host.gpuDevice.queue.writeTexture({ texture: t, mipLevel: mip }, data, { bytesPerRow, rowsPerImage: h }, [w, h, layers]);
+    },
+    texDestroy(id) { const t = host.textures.get(id); if (t) { t.destroy(); host.textures.delete(id); } },
+    surfaceBlit(id) {
+      const t = host.textures.get(id);
+      if (!t || !host.surfaceTex) return;
+      const dev = host.gpuDevice;
+      if (!host.blitPipe) {
+        const fmt = navigator.gpu.getPreferredCanvasFormat();
+        const mod = dev.createShaderModule({ code: `
+          struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+          @vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
+            var p = array(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+            var o: VOut; o.pos = vec4f(p[i], 0, 1); o.uv = vec2f((p[i].x + 1) * 0.5, (1 - p[i].y) * 0.5); return o;
+          }
+          @group(0) @binding(0) var src: texture_2d<f32>;
+          @group(0) @binding(1) var smp: sampler;
+          @fragment fn fs(v: VOut) -> @location(0) vec4f { return vec4f(textureSample(src, smp, v.uv).rgb, 1.0); }` });
+        host.blitPipe = dev.createRenderPipeline({ layout: 'auto', vertex: { module: mod, entryPoint: 'vs' },
+          fragment: { module: mod, entryPoint: 'fs', targets: [{ format: fmt }] } });
+        host.blitSampler = dev.createSampler({ magFilter: 'nearest', minFilter: 'nearest' });
+      }
+      const bg = dev.createBindGroup({ layout: host.blitPipe.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: t.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1, baseMipLevel: 0, mipLevelCount: 1 }) },
+        { binding: 1, resource: host.blitSampler }] });
+      const enc = dev.createCommandEncoder();
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: host.surfaceTex.createView(), loadOp: 'clear', storeOp: 'store',
+        clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+      pass.setPipeline(host.blitPipe); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
+      dev.queue.submit([enc.finish()]);
+      host.surfaceBlitted = true;
     },
 
     createWindow(w, h, title) {

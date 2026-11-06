@@ -27,12 +27,29 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
     if (adapter) { mcwebHost.gpuDevice = await adapter.requestDevice(); log('WebGPU device ready'); }
     else log('WebGPU unavailable');
   } catch (e) { log('WebGPU init failed:', e.message); }
+  // Resources are read synchronously by the game: fetch the whole bundle first (see serve.cjs).
+  {
+    const buf = await (await fetch('/res-bundle')).arrayBuffer();
+    const hl = new DataView(buf).getUint32(0, true);
+    const entries = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
+    const base = 4 + hl, map = new Map(), jar = [];
+    for (const e of entries) { if (!map.has(e.p) || !e.lib) map.set(e.p, e); if (!e.lib) jar.push(e.p); }
+    const index = jar.join('\n');
+    globalThis.mcwebResource = (p) => { const e = map.get(p); return e ? new Int8Array(buf, base + e.o, e.n) : null; };
+    globalThis.mcwebResourceIndex = () => index;
+    log('resource bundle:', entries.length, 'files');
+  }
   mcwebShaderXlatInit(await (await fetch('shaderxlat.wasm')).arrayBuffer());
-  const teavm = await TeaVM.wasmGC.load('../build/web/wasm-gc/mcweb-spike.wasm');
+  const teavm = await TeaVM.wasmGC.load('/build/web/wasm-gc/mcweb-spike.wasm', {
+    installImports(imp) { // JS WeakRef rejects null; java.lang.ref.WeakReference allows a null referent.
+      const orig = imp.teavm.createWeakRef;
+      imp.teavm.createWeakRef = (v, r, q) => v == null ? { deref() { return undefined; } } : orig(v, r, q);
+    }
+  });
   log('loaded in', ((performance.now() - t0) / 1000).toFixed(1), 's; exports:', Object.keys(teavm.exports).join(','));
   window.teavm = teavm;
   try {
-    await teavm.exports.main([]);
+    await teavm.exports.main(['--version','26.3','--accessToken','0','--gameDir','/game','--assetsDir','/game/assets']);
     log('main returned');
   } catch (e) {
     log('main threw:', e && (e.message || e), '\n', e && e.stack);

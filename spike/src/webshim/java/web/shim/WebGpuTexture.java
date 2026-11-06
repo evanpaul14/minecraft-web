@@ -14,6 +14,8 @@ public final class WebGpuTexture implements GpuTexture {
     private final int width, height, layers, mips;
     private final byte[][] data;
     private boolean closed;
+    private int gpuId = -2;          // -2 not created yet, -1 not mirrorable, >= 0 host handle
+    private boolean dirty = true;
 
     WebGpuTexture(String label, int usage, GpuFormat format, int width, int height, int layers, int mips) {
         this.label = label;
@@ -28,6 +30,40 @@ public final class WebGpuTexture implements GpuTexture {
     }
 
     public byte[] bytes(int mip) { return data[mip]; }
+    /** Called after the CPU bytes change; the next {@link #sync} uploads them. */
+    public void markDirty() { dirty = true; }
+
+    /** WebGPU format name for the formats that have an exact equivalent (the RGB* formats do not), or null. */
+    static String gpuFormat(GpuFormat f) {
+        return switch (f.name()) {
+            case "RGBA8_UNORM" -> "rgba8unorm";
+            case "R8_UNORM" -> "r8unorm";
+            case "RG8_UNORM" -> "rg8unorm";
+            case "RGBA16_FLOAT" -> "rgba16float";
+            case "RGBA32_FLOAT" -> "rgba32float";
+            case "R32_FLOAT" -> "r32float";
+            case "D32_FLOAT" -> "depth32float";
+            case "D16_UNORM" -> "depth16unorm";
+            default -> null;
+        };
+    }
+
+    /** Creates the GPUTexture on first use and uploads the CPU bytes when they changed. Returns the host handle, or -1. */
+    public int sync() {
+        if (closed) return -1;
+        if (gpuId == -2) {
+            String f = gpuFormat(format);
+            gpuId = f == null ? -1 : WebHost.texCreate(f, width, height, layers, mips, label);
+        }
+        if (gpuId >= 0 && dirty) {
+            for (int m = 0; m < mips; m++) {
+                WebHost.texUpload(gpuId, m, getWidth(m), getHeight(m), layers, getWidth(m) * format.blockSize(), org.teavm.jso.typedarrays.Int8Array.copyFromJavaArray(data[m]));
+            }
+            dirty = false;
+        }
+        return gpuId;
+    }
+
     public int bytesPerPixel() { return format.blockSize(); }
     /** Byte offset of texel (x, y) in the given layer of the given mip. */
     public int offset(int mip, int layer, int x, int y) {
@@ -42,5 +78,8 @@ public final class WebGpuTexture implements GpuTexture {
     @Override public int usage() { return usage; }
     @Override public String getLabel() { return label; }
     @Override public boolean isClosed() { return closed; }
-    @Override public void close() { closed = true; }
+    @Override public void close() {
+        if (!closed && gpuId >= 0) WebHost.texDestroy(gpuId);
+        closed = true;
+    }
 }

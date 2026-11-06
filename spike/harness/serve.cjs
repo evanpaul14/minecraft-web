@@ -1,0 +1,31 @@
+// Dev server for the browser harness: static files from spike/ plus /res-bundle, one blob holding every non-class file of
+// build/jar-extract (the vanilla pack index) and build/lib-extract (ICU data), so the page can serve mcwebResource() synchronously.
+// Layout: u32 LE header length, JSON header [{p, o, n, lib}], then the bytes. Usage: node harness/serve.cjs [port]
+const http = require('http'), fs = require('fs'), path = require('path');
+const root = path.join(__dirname, '..');
+const jarRoot = path.join(root, 'build/jar-extract'), libRoot = path.join(root, 'build/lib-extract');
+let bundle = null;
+function build() {
+  const entries = [], chunks = []; let off = 0;
+  const walk = (base, dir, lib) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) walk(base, full, lib);
+    else if (lib || !e.name.endsWith('.class')) {
+      const b = fs.readFileSync(full);
+      entries.push({ p: path.relative(base, full).split(path.sep).join('/'), o: off, n: b.length, lib });
+      chunks.push(b); off += b.length; } } };
+  walk(jarRoot, jarRoot, false); walk(libRoot, libRoot, true);
+  const head = Buffer.from(JSON.stringify(entries)), len = Buffer.alloc(4); len.writeUInt32LE(head.length);
+  bundle = Buffer.concat([len, head, ...chunks]);
+  console.log('bundle:', entries.length, 'files,', (bundle.length / 1e6).toFixed(1), 'MB');
+}
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.cjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
+http.createServer((req, res) => {
+  const url = decodeURIComponent(req.url.split('?')[0]);
+  const hdr = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cache-Control': 'no-store' };
+  if (url === '/res-bundle') { if (!bundle) build(); res.writeHead(200, { ...hdr, 'Content-Type': 'application/octet-stream' }); return res.end(bundle); }
+  const f = path.join(root, url === '/' ? 'harness/index.html' : url);
+  if (!f.startsWith(root) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404, hdr); return res.end('not found'); }
+  res.writeHead(200, { ...hdr, 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+}).listen(+process.argv[2] || 8080, () => console.log('http://localhost:' + (+process.argv[2] || 8080) + '/'));

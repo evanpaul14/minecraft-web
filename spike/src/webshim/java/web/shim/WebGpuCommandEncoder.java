@@ -95,6 +95,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
         int rw = w < 0 ? tw - x0 : Math.min(w, tw - x0);
         int rh = h < 0 ? th - y0 : Math.min(h, th - y0);
         byte[] data = t.bytes(mip);
+        t.markDirty();
         int bpp = px.length;
         for (int layer = 0; layer < t.getDepthOrLayers(); layer++) {
             for (int y = y0; y < y0 + rh; y++) {
@@ -120,6 +121,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
 
     @Override public void writeToTexture(GpuTexture dest, ByteBuffer src, int mip, int layer, int dx, int dy, int w, int h) {
         WebGpuTexture t = tex(dest);
+        t.markDirty();
         int bpp = t.bytesPerPixel();
         ByteBuffer s = src.duplicate();
         int base = s.position();
@@ -133,6 +135,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
     @Override public void copyBufferToTexture(GpuBufferSlice src, int sx, int sy, int sw, int sh, GpuTexture dest, int dx, int dy,
                                               int w, int h, int mip, int layer) {
         WebGpuTexture t = tex(dest);
+        t.markDirty();
         int bpp = t.bytesPerPixel();
         ByteBuffer s = buf(src.buffer()).bytes().duplicate();
         long base = src.offset() + ((long) sy * sw + sx) * bpp;
@@ -159,6 +162,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
 
     @Override public void copyTextureToTexture(GpuTexture src, GpuTexture dst, int mip, int dx, int dy, int sx, int sy, int w, int h) {
         WebGpuTexture s = tex(src), d = tex(dst);
+        d.markDirty();
         int bpp = s.bytesPerPixel();
         for (int row = 0; row < h; row++) {
             System.arraycopy(s.bytes(mip), s.offset(mip, 0, sx, sy + row), d.bytes(mip), d.offset(mip, 0, dx, dy + row), w * bpp);
