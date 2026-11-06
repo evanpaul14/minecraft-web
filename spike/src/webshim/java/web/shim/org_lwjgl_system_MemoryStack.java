@@ -1,5 +1,7 @@
 package web.shim;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import org.lwjgl.system.MemoryStack;
@@ -16,4 +18,8 @@ public final class org_lwjgl_system_MemoryStack {
     public static void override_close(MemoryStack self) {}
     public static IntBuffer override_mallocInt(MemoryStack self, int size) { return IntBuffer.allocate(size); }
     public static FloatBuffer override_mallocFloat(MemoryStack self, int size) { return FloatBuffer.allocate(size); }
+
+    public static ByteBuffer override_malloc(MemoryStack self, int size) { return ByteBuffer.allocate(size).order(ByteOrder.nativeOrder()); }
+    public static ByteBuffer override_malloc(MemoryStack self, int alignment, int size) { return override_malloc(self, size); }
+    public static ByteBuffer override_calloc(MemoryStack self, int size) { return override_malloc(self, size); }
 }

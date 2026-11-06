@@ -42,6 +42,16 @@ public final class NativeHeap {
         return ((long) register(new byte[(int) size])) << 32;
     }
 
+    /** realloc: a new block holding the old contents (address 0 behaves like malloc). */
+    public static long realloc(long address, long size) {
+        if (address == 0) return alloc(size);
+        byte[] old = block(address);
+        long out = alloc(size);
+        System.arraycopy(old, off(address), block(out), 0, (int) Math.min(size, old.length - off(address)));
+        free(address);
+        return out;
+    }
+
     public static void free(long address) {
         if (address == 0) return;
         int id = (int) (address >>> 32);

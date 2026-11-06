@@ -1,0 +1,176 @@
+package web.shim;
+
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.buffers.TransientMemory;
+import com.mojang.renderpearl.api.commands.GpuFence;
+import com.mojang.renderpearl.api.commands.GpuQueryPool;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.backend.api.CommandEncoderBackend;
+import com.mojang.renderpearl.backend.api.RenderPassBackend;
+import java.nio.ByteBuffer;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import org.joml.Vector4fc;
+
+/**
+ * Eager, CPU-side encoder: buffer and texture copies and clears execute immediately on the {@link WebGpuBuffer} /
+ * {@link WebGpuTexture} byte arrays. Phase 3 replaces this with a GPUCommandEncoder; the CPU copies stay as the mirror source.
+ */
+final class WebGpuCommandEncoder implements CommandEncoderBackend {
+    private final WebGpuTransientMemory transientMemory = new WebGpuTransientMemory();
+
+    @Override public void submit() {}
+    @Override public TransientMemory transientMemory() { return transientMemory; }
+
+    @Override public RenderPassBackend createRenderPass(RenderPassDescriptor d) {
+        for (var a : d.colorAttachments()) {
+            if (a.textureView() == null) continue;
+            Optional<Vector4fc> clear = a.clearValue();
+            if (clear.isPresent()) clearColor(tex(a.textureView().texture()), clear.get(), a.textureView().baseMipLevel(), 0, 0, -1, -1);
+        }
+        var depth = d.depthAttachment();
+        if (depth != null && depth.textureView() != null) {
+            OptionalDouble v = depth.clearValue();
+            if (v.isPresent()) clearDepth(tex(depth.textureView().texture()), v.getAsDouble(), depth.textureView().baseMipLevel(), 0, 0, -1, -1);
+        }
+        return new WebGpuRenderPass();
+    }
+
+    @Override public void submitRenderPass() {}
+
+    private static WebGpuTexture tex(GpuTexture t) { return (WebGpuTexture) t; }
+    private static WebGpuBuffer buf(GpuBuffer b) { return (WebGpuBuffer) b; }
+
+    @Override public void clearColorTexture(GpuTexture t, Vector4fc c) { clearColor(tex(t), c, 0, 0, 0, -1, -1); }
+
+    @Override public void clearColorAndDepthTextures(GpuTexture color, Vector4fc c, GpuTexture depth, double d) {
+        clearColor(tex(color), c, 0, 0, 0, -1, -1);
+        clearDepth(tex(depth), d, 0, 0, 0, -1, -1);
+    }
+
+    @Override public void clearColorAndDepthTextures(GpuTexture color, Vector4fc c, GpuTexture depth, double d, int x, int y, int w, int h, int mip) {
+        clearColor(tex(color), c, mip, x, y, w, h);
+        clearDepth(tex(depth), d, mip, x, y, w, h);
+    }
+
+    @Override public void clearDepthTexture(GpuTexture depth, double d) { clearDepth(tex(depth), d, 0, 0, 0, -1, -1); }
+
+    /** Fills a region (w/h of -1 means the whole mip) of every layer. Only 8-bit UNORM and 32-bit float colors are modelled. */
+    private static void clearColor(WebGpuTexture t, Vector4fc c, int mip, int x0, int y0, int w, int h) {
+        GpuFormat f = t.getFormat();
+        int n = f.componentCount();
+        float[] comp = {c.x(), c.y(), c.z(), c.w()};
+        byte[] px = new byte[f.blockSize()];
+        switch (f.componentType()) {
+            case UNORM_8 -> { for (int i = 0; i < n; i++) px[i] = (byte) Math.round(Math.max(0f, Math.min(1f, comp[i])) * 255f); }
+            case FLOAT_32 -> {
+                ByteBuffer bb = ByteBuffer.wrap(px).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                for (int i = 0; i < n; i++) bb.putFloat(comp[i]);
+            }
+            default -> { /* other formats clear to zero */ }
+        }
+        fill(t, px, mip, x0, y0, w, h);
+    }
+
+    private static void clearDepth(WebGpuTexture t, double d, int mip, int x0, int y0, int w, int h) {
+        GpuFormat f = t.getFormat();
+        byte[] px = new byte[f.blockSize()];
+        if (f == GpuFormat.D32_FLOAT) {
+            ByteBuffer.wrap(px).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat((float) d);
+        } else if (f == GpuFormat.D16_UNORM) {
+            int v = (int) Math.round(Math.max(0, Math.min(1, d)) * 65535.0);
+            px[0] = (byte) v;
+            px[1] = (byte) (v >> 8);
+        } else {
+            return; // packed depth/stencil formats: not modelled yet
+        }
+        fill(t, px, mip, x0, y0, w, h);
+    }
+
+    private static void fill(WebGpuTexture t, byte[] px, int mip, int x0, int y0, int w, int h) {
+        int tw = t.getWidth(mip), th = t.getHeight(mip);
+        int rw = w < 0 ? tw - x0 : Math.min(w, tw - x0);
+        int rh = h < 0 ? th - y0 : Math.min(h, th - y0);
+        byte[] data = t.bytes(mip);
+        int bpp = px.length;
+        for (int layer = 0; layer < t.getDepthOrLayers(); layer++) {
+            for (int y = y0; y < y0 + rh; y++) {
+                int o = t.offset(mip, layer, x0, y);
+                for (int x = 0; x < rw; x++, o += bpp) System.arraycopy(px, 0, data, o, bpp);
+            }
+        }
+    }
+
+    @Override public void writeToBuffer(GpuBufferSlice slice, ByteBuffer data) {
+        ByteBuffer dst = buf(slice.buffer()).bytes().duplicate();
+        dst.position((int) slice.offset());
+        dst.put(data.duplicate());
+    }
+
+    @Override public void copyToBuffer(GpuBufferSlice src, GpuBufferSlice dst) {
+        ByteBuffer s = buf(src.buffer()).bytes().duplicate();
+        s.position((int) src.offset()).limit((int) (src.offset() + src.length()));
+        ByteBuffer d = buf(dst.buffer()).bytes().duplicate();
+        d.position((int) dst.offset());
+        d.put(s);
+    }
+
+    @Override public void writeToTexture(GpuTexture dest, ByteBuffer src, int mip, int layer, int dx, int dy, int w, int h) {
+        WebGpuTexture t = tex(dest);
+        int bpp = t.bytesPerPixel();
+        ByteBuffer s = src.duplicate();
+        int base = s.position();
+        byte[] data = t.bytes(mip);
+        for (int y = 0; y < h; y++) {
+            s.position(base + y * w * bpp);
+            s.get(data, t.offset(mip, layer, dx, dy + y), w * bpp);
+        }
+    }
+
+    @Override public void copyBufferToTexture(GpuBufferSlice src, int sx, int sy, int sw, int sh, GpuTexture dest, int dx, int dy,
+                                              int w, int h, int mip, int layer) {
+        WebGpuTexture t = tex(dest);
+        int bpp = t.bytesPerPixel();
+        ByteBuffer s = buf(src.buffer()).bytes().duplicate();
+        long base = src.offset() + ((long) sy * sw + sx) * bpp;
+        byte[] data = t.bytes(mip);
+        for (int y = 0; y < h; y++) {
+            s.position((int) (base + (long) y * sw * bpp));
+            s.get(data, t.offset(mip, layer, dx, dy + y), w * bpp);
+        }
+    }
+
+    @Override public void copyTextureToBuffer(GpuTexture src, GpuBuffer dst, long offset, Runnable done, int mip) {
+        copyTextureToBuffer(src, dst, offset, done, mip, 0, 0, src.getWidth(mip), src.getHeight(mip));
+    }
+
+    @Override public void copyTextureToBuffer(GpuTexture src, GpuBuffer dst, long offset, Runnable done, int mip, int x, int y, int w, int h) {
+        WebGpuTexture t = tex(src);
+        int bpp = t.bytesPerPixel();
+        ByteBuffer d = buf(dst).bytes().duplicate();
+        d.position((int) offset);
+        byte[] data = t.bytes(mip);
+        for (int row = 0; row < h; row++) d.put(data, t.offset(mip, 0, x, y + row), w * bpp);
+        if (done != null) done.run();
+    }
+
+    @Override public void copyTextureToTexture(GpuTexture src, GpuTexture dst, int mip, int dx, int dy, int sx, int sy, int w, int h) {
+        WebGpuTexture s = tex(src), d = tex(dst);
+        int bpp = s.bytesPerPixel();
+        for (int row = 0; row < h; row++) {
+            System.arraycopy(s.bytes(mip), s.offset(mip, 0, sx, sy + row), d.bytes(mip), d.offset(mip, 0, dx, dy + row), w * bpp);
+        }
+    }
+
+    @Override public GpuFence createFence() {
+        return new GpuFence() {
+            @Override public void close() {}
+            @Override public boolean awaitCompletion(long timeoutNanos) { return true; }
+        };
+    }
+
+    @Override public void writeTimestamp(GpuQueryPool pool, int index) {}
+}

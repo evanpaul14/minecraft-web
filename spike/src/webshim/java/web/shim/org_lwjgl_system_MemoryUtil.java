@@ -2,6 +2,7 @@ package web.shim;
 
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import org.lwjgl.system.MemoryUtil;
 
 /**
  * LWJGL's MemoryUtil without native memory. Constants the JNI layer would report are fixed, and allocation, pointer
@@ -17,6 +18,23 @@ public final class org_lwjgl_system_MemoryUtil {
     public static long override_nmemAlloc(long size) { return NativeHeap.alloc(size); }
     public static long override_nmemCalloc(long num, long size) { return NativeHeap.alloc(num * size); }
     public static void override_nmemFree(long address) { NativeHeap.free(address); }
+
+    private static final MemoryUtil.MemoryAllocator ALLOCATOR = new MemoryUtil.MemoryAllocator() {
+        @Override public long getMalloc() { return 0; }
+        @Override public long getCalloc() { return 0; }
+        @Override public long getRealloc() { return 0; }
+        @Override public long getFree() { return 0; }
+        @Override public long getAlignedAlloc() { return 0; }
+        @Override public long getAlignedFree() { return 0; }
+        @Override public long malloc(long size) { return NativeHeap.alloc(size); }
+        @Override public long calloc(long num, long size) { return NativeHeap.alloc(num * size); }
+        @Override public long realloc(long ptr, long size) { return NativeHeap.realloc(ptr, size); }
+        @Override public void free(long ptr) { NativeHeap.free(ptr); }
+        @Override public long aligned_alloc(long alignment, long size) { return NativeHeap.alloc(size); }
+        @Override public void aligned_free(long ptr) { NativeHeap.free(ptr); }
+    };
+
+    public static MemoryUtil.MemoryAllocator override_getAllocator() { return ALLOCATOR; }
 
     // Buffer allocation
     public static ByteBuffer override_memAlloc(int size) { return NativeHeap.allocBuffer(size); }

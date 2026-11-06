@@ -4,6 +4,7 @@ import com.mojang.renderpearl.api.device.BackendCreationException;
 import com.mojang.renderpearl.api.device.GpuBackend;
 import com.mojang.renderpearl.api.device.GpuDebugOptions;
 import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.frontend.FrontendGpuDevice;
 
 /**
  * Placeholder WebGPU backend: the seam where Phase 3 plugs in. The page's canvas is created by
@@ -22,6 +23,6 @@ public final class WebGpuBackend implements GpuBackend {
         return 1L;
     }
     @Override public GpuDevice createDevice(GpuDebugOptions options) throws BackendCreationException {
-        return new WebGpuDevice();
+        return new FrontendGpuDevice(new WebGpuDevice());
     }
 }
