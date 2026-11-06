@@ -58,8 +58,11 @@ public final class WebGpuDevice implements GpuDeviceBackend {
     @Override public GpuTextureView createTextureView(GpuTexture t, int baseMip, int mips) { return new WebGpuTextureView((WebGpuTexture) t, baseMip, mips); }
     @Override public GpuBuffer createBuffer(Supplier<String> label, int usage, long size) { return new WebGpuBuffer(label, usage, size); }
     @Override public GpuBuffer createBuffer(Supplier<String> label, int usage, ByteBuffer data) { return new WebGpuBuffer(label, usage, data); }
-    @Override public BackendRenderPipeline.Pending compilePipeline(BackendRenderPipeline.CreateInfo info) { throw todo("compilePipeline"); }
-    @Override public GpuQueryPool createTimestampQueryPool(int count) { throw todo("createTimestampQueryPool"); }
+    @Override public BackendRenderPipeline.Pending compilePipeline(BackendRenderPipeline.CreateInfo info) {
+        WebGpuRenderPipeline pipeline = new WebGpuRenderPipeline(info);
+        return () -> pipeline;
+    }
+    @Override public GpuQueryPool createTimestampQueryPool(int count) { return new WebGpuQueryPool(count); }
 
     private static final class Sampler implements GpuSampler {
         private final AddressMode u, v;

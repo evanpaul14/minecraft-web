@@ -7,6 +7,7 @@
 <pre id="out"></pre>
 <script src="teavm-runtime.js"></script>
 <script src="web-host.js"></script>
+<script src="shaderxlat.js"></script>
 <script>
 const out = document.getElementById('out');
 const log = (...a) => { out.textContent += a.join(' ') + '\n'; };
@@ -26,6 +27,7 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
     if (adapter) { mcwebHost.gpuDevice = await adapter.requestDevice(); log('WebGPU device ready'); }
     else log('WebGPU unavailable');
   } catch (e) { log('WebGPU init failed:', e.message); }
+  mcwebShaderXlatInit(await (await fetch('shaderxlat.wasm')).arrayBuffer());
   const teavm = await TeaVM.wasmGC.load('../build/web/wasm-gc/mcweb-spike.wasm');
   log('loaded in', ((performance.now() - t0) / 1000).toFixed(1), 's; exports:', Object.keys(teavm.exports).join(','));
   window.teavm = teavm;

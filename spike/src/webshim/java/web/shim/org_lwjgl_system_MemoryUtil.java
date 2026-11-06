@@ -47,11 +47,13 @@ public final class org_lwjgl_system_MemoryUtil {
     public static ByteBuffer override_memRealloc(ByteBuffer buf, int size) {
         ByteBuffer out = NativeHeap.allocBuffer(size);
         if (buf != null) {
+            int position = Math.min(buf.position(), size);
             ByteBuffer src = buf.duplicate();
             src.clear();
             if (src.capacity() > size) src.limit(size);
             out.put(src);
             out.clear();
+            out.position(position); // LWJGL keeps the position (clamped); limit is the new capacity
             NativeHeap.freeBuffer(buf);
         }
         return out;

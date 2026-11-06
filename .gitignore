@@ -6,3 +6,5 @@ spike/time*.log
 spike/classpath.txt
 spike/run*.log
 spike/probe*.log
+spike/harness/shaderxlat.wasm
+spike/tools/shaderxlat/target/

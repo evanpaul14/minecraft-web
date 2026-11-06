@@ -1,0 +1,16 @@
+[package]
+name = "shaderxlat"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+naga = { version = "=30.0.1", default-features = false, features = ["glsl-in", "wgsl-in", "wgsl-out"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
