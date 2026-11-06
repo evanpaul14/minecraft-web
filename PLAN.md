@@ -78,5 +78,5 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 3 in progress (see `docs/blockers.md`, iteration 19): the WebGPU backend is now a `GpuDeviceBackend` wrapped by `FrontendGpuDevice`, with CPU-resident textures and a CPU command encoder. `Minecraft.<init>` now stops in `SectionBufferBuilderPack` -> `ByteBufferBuilder.<clinit>`.
-Next: override `MemoryUtil.getAllocator(boolean)` (the allocator is written), keep clearing native stubs until `Minecraft.<init>` completes, then shader translation, GPU mirroring and real render passes. Also pending: `STBImage` decode, and the Node crash after the crash report (deep `Fiber.push` recursion).
+Phase 3 in progress (see `docs/blockers.md`, iteration 20): `Minecraft.<init>` now passes `GameRenderer` and stops in `loadCriticalShaders` -> `RenderSystem.getCompiledPipeline` (`minecraft:pipeline/gui`), because `WebGpuDevice.compilePipeline` still throws.
+Next: a placeholder `CompiledRenderPipeline` from `compilePipeline` to keep `Minecraft.<init>` moving, then GLSL to WGSL translation, GPU mirroring and real render passes. Also pending: `STBImage` decode, and the Node crash after the crash report (deep `Fiber.push` recursion).

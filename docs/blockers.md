@@ -269,3 +269,10 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - Builds 52-60. `Minecraft.<init>` went from `TextureManager` (line 615) to `GameRenderer` (685) and is now in `SectionBufferBuilderPack` -> `ByteBufferBuilder.<clinit>`.
 - **Now:** `MemoryUtil.getAllocator` was overridden with the no-arg signature, but the game calls `getAllocator(boolean)`, so the override did not apply and `MemoryUtil.<clinit>` ran (JNI). Next: override `getAllocator(boolean)`; the `NativeHeap`-backed allocator and `NativeHeap.realloc` are already written. Expect more native stubs after it in `GameRenderer` / resource reload (`STBImage` decode, fonts).
 - Still pending: shader translation (GLSL to WGSL) and `compilePipeline`, GPUTexture/GPUBuffer mirroring, real render passes and the surface blit, and the post-crash `Fiber.push` recursion.
+
+## Iteration 20 (Phase 3): `getAllocator(boolean)` override; `Minecraft.<init>` reaches `loadCriticalShaders`
+- Added `override_getAllocator(boolean)` to the `MemoryUtil` shim (the game calls the boolean overload; the no-arg one was never hit). `MemoryUtil.<clinit>` no longer runs. Build 61 (9m15s).
+- `Minecraft.<init>` passes `GameRenderer` (line 685) and `SectionBufferBuilderPack`, and now fails at line 735: `loadCriticalShaders` -> `GameRenderer.preloadUiShader` -> `RenderSystem.getCompiledPipeline` -> `IllegalStateException: Failed to find or load pipeline minecraft:pipeline/gui`. `WebGpuDevice.compilePipeline` still throws, and `GlslCompiler`/shaderc is stubbed.
+- Next: real pipeline compilation. Minimum: `compilePipeline` returning a placeholder `CompiledRenderPipeline` (valid flag, no GPU work) to keep `Minecraft.<init>` moving; then GLSL to WGSL translation.
+- Noise: `/assets/.mcassetsroot` missing from classpath (assets come from the local folder, Phase 2); authlib `XMLHttpRequest is not defined` under node (offline anyway); `SystemReport` `UnsupportedOperationException`s (management beans).
+- Still pending: `STBImage` decode, the post-crash `Fiber.push` recursion, GPU mirroring, real render passes.

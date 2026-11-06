@@ -35,6 +35,7 @@ public final class org_lwjgl_system_MemoryUtil {
     };
 
     public static MemoryUtil.MemoryAllocator override_getAllocator() { return ALLOCATOR; }
+    public static MemoryUtil.MemoryAllocator override_getAllocator(boolean debug) { return ALLOCATOR; }
 
     // Buffer allocation
     public static ByteBuffer override_memAlloc(int size) { return NativeHeap.allocBuffer(size); }
