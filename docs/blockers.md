@@ -252,3 +252,10 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - `WebGpuSurface` (configure/acquire/present state machine; FIFO only) calls `mcwebHost.surfaceConfigure/Acquire/Present`; in a page the host configures the canvas's WebGPU context (device requested in `index.html`) and clears on present. Headless (node) it is a no-op. `blitFromTexture` still throws until textures/encoder exist.
 - `createSurface` passes; build 50 (7 min). `Minecraft.<init>` now reaches `TextureManager.<init>` (line 615) and fails at `MissingTextureAtlasSprite.generateMissingImage` -> `NativeImage.<init>` -> `MemoryUtil.nmemAlloc` -> `MemoryAccessJNI.malloc` (native).
 - **Next:** `NativeImage` needs a pixel store without LWJGL native memory: shim `NativeImage` (or `MemoryUtil.nmemAlloc/nmemFree` and the `getInt/putInt` accessors it uses) over a heap `ByteBuffer`, then continue to textures/encoder. The post-crash `Fiber.push` recursion is still unexamined.
+
+## Iteration 18 (Phase 3): emulated native memory; `NativeImage` allocates
+- `web.shim.NativeHeap` is a handle-table address space (`(blockId << 32) | offset` over Java byte arrays; 0 stays null). `org_lwjgl_system_MemoryUtil` force-redirects the ~25 methods the game uses
+  (nmemAlloc/Calloc/Free, memAlloc/Calloc/Realloc/Free, memAddress, memByteBuffer/IntBuffer/Slice, memCopy/Set, get/put accessors, memASCII). Not covered: `getAllocator`, `memByteBuffer(IntBuffer)` (throws).
+- Build 51 (9m43s). `MissingTextureAtlasSprite.generateMissingImage` and `NativeImage.<init>` pass.
+- **Now:** `TextureManager.<init>` -> `DynamicTexture.<init>` -> `WebGpuDevice.createTexture` ("not implemented yet"). Next: textures, texture views, command encoder (buffer/texture copies, clear, render pass), then pipelines.
+  `STBImage` decode (PNG) and the post-crash `Fiber.push` recursion are still pending.

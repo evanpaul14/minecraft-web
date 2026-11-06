@@ -1,9 +1,73 @@
 package web.shim;
 
-/** Constants the JNI layer would report; a wasm host has fixed values. */
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+
+/**
+ * LWJGL's MemoryUtil without native memory. Constants the JNI layer would report are fixed, and allocation, pointer
+ * accessors and buffer views go through {@link NativeHeap}'s emulated address space.
+ */
 public final class org_lwjgl_system_MemoryUtil {
     private org_lwjgl_system_MemoryUtil() {}
 
     public static int override_ngetPageSize() { return 65536; }
     public static int override_ngetCacheLineSize() { return 64; }
+
+    // Raw allocation
+    public static long override_nmemAlloc(long size) { return NativeHeap.alloc(size); }
+    public static long override_nmemCalloc(long num, long size) { return NativeHeap.alloc(num * size); }
+    public static void override_nmemFree(long address) { NativeHeap.free(address); }
+
+    // Buffer allocation
+    public static ByteBuffer override_memAlloc(int size) { return NativeHeap.allocBuffer(size); }
+    public static ByteBuffer override_memCalloc(int size) { return NativeHeap.allocBuffer(size); }
+    public static IntBuffer override_memAllocInt(int size) { return NativeHeap.allocBuffer(size * 4).asIntBuffer(); }
+    public static void override_memFree(ByteBuffer buf) { NativeHeap.freeBuffer(buf); }
+    public static void override_memFree(IntBuffer buf) { /* int views have no owning array to release */ }
+
+    public static ByteBuffer override_memRealloc(ByteBuffer buf, int size) {
+        ByteBuffer out = NativeHeap.allocBuffer(size);
+        if (buf != null) {
+            ByteBuffer src = buf.duplicate();
+            src.clear();
+            if (src.capacity() > size) src.limit(size);
+            out.put(src);
+            out.clear();
+            NativeHeap.freeBuffer(buf);
+        }
+        return out;
+    }
+
+    // Addresses and views
+    public static long override_memAddress(ByteBuffer buf) { return NativeHeap.addressOf(buf); }
+    public static ByteBuffer override_memByteBuffer(long address, int size) { return NativeHeap.buffer(address, size); }
+    public static IntBuffer override_memIntBuffer(long address, int size) { return NativeHeap.buffer(address, size * 4).asIntBuffer(); }
+
+    public static ByteBuffer override_memSlice(ByteBuffer buf, int offset, int capacity) {
+        ByteBuffer d = buf.duplicate();
+        d.position(offset).limit(offset + capacity);
+        return d.slice().order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    }
+
+    public static ByteBuffer override_memByteBuffer(IntBuffer buf) {
+        throw new UnsupportedOperationException("memByteBuffer(IntBuffer): int views have no byte backing here");
+    }
+
+    // Bulk operations
+    public static void override_memCopy(long src, long dst, long bytes) { NativeHeap.copy(src, dst, bytes); }
+    public static void override_memCopy(ByteBuffer src, ByteBuffer dst) { dst.put(src.duplicate()); }
+    public static void override_memSet(long dst, int value, long bytes) { NativeHeap.set(dst, value, bytes); }
+
+    // Pointer accessors
+    public static byte override_memGetByte(long a) { return NativeHeap.getByte(a); }
+    public static int override_memGetInt(long a) { return NativeHeap.getInt(a); }
+    public static long override_memGetAddress(long a) { return NativeHeap.getLong(a); }
+    public static void override_memPutByte(long a, byte v) { NativeHeap.putByte(a, v); }
+    public static void override_memPutShort(long a, short v) { NativeHeap.putShort(a, v); }
+    public static void override_memPutInt(long a, int v) { NativeHeap.putInt(a, v); }
+    public static void override_memPutFloat(long a, float v) { NativeHeap.putFloat(a, v); }
+
+    // Strings
+    public static String override_memASCII(long a) { return NativeHeap.asciiZ(a); }
+    public static String override_memASCII(long a, int length) { return NativeHeap.ascii(a, length); }
 }

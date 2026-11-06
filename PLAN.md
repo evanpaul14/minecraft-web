@@ -78,5 +78,5 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
 ## Next action
-Phase 1/3 in progress (see `docs/blockers.md`, iteration 17): `GpuSurface` over the canvas exists; `Minecraft.<init>` now stops at `NativeImage.<init>` (`MemoryUtil.nmemAlloc` -> native `MemoryAccessJNI.malloc`).
-Next: back `NativeImage` pixels with a heap buffer (shim `NativeImage` or the `MemoryUtil` alloc/accessors it uses), then implement textures, texture views and the command encoder. Also look at the Node crash after the crash report (deep `Fiber.push` recursion).
+Phase 3 in progress (see `docs/blockers.md`, iteration 18): emulated native memory (`NativeHeap`) lets `NativeImage` allocate; `Minecraft.<init>` now stops at `WebGpuDevice.createTexture` (`TextureManager.<init>`).
+Next: implement textures, texture views and the command encoder in the WebGPU backend, then pipelines and shader translation. Also pending: `STBImage` decode, and the Node crash after the crash report (deep `Fiber.push` recursion).
