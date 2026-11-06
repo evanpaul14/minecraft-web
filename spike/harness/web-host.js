@@ -141,6 +141,204 @@
       host.surfaceBlitted = true;
     },
 
+    // ---- buffers, samplers, pipelines and render passes (handle tables; Java owns the bytes) ----------------------------
+    buffers: new Map(), nextBuf: 1, samplers: new Map(), pipes: new Map(), nextPipe: 1, texViews: new Map(), pass: null, warned: new Set(),
+    warn(key, ...a) { if (!host.warned.has(key)) { host.warned.add(key); console.warn('[gpu]', key, ...a); } },
+    bufCreate(size, label) {
+      if (host.headless || !host.gpuDevice) return -1;
+      const U = GPUBufferUsage;
+      const b = host.gpuDevice.createBuffer({ label: label || undefined, size: Math.max(4, (size + 3) & ~3),
+        usage: U.VERTEX | U.INDEX | U.UNIFORM | U.STORAGE | U.COPY_DST | U.COPY_SRC | U.INDIRECT });
+      const id = host.nextBuf++;
+      host.buffers.set(id, b);
+      return id;
+    },
+    bufWrite(id, offset, data) { const b = host.buffers.get(id); if (b) host.gpuDevice.queue.writeBuffer(b, offset, data); },
+    bufCopy(src, so, dst, d_o, n) {
+      const s = host.buffers.get(src), d = host.buffers.get(dst);
+      if (!s || !d) return;
+      const enc = host.gpuDevice.createCommandEncoder();
+      enc.copyBufferToBuffer(s, so, d, d_o, n);
+      host.gpuDevice.queue.submit([enc.finish()]);
+    },
+    bufDestroy(id) { const b = host.buffers.get(id); if (b) { b.destroy(); host.buffers.delete(id); } },
+
+    samplerGet(u, v, minF, magF, aniso, maxLod) {
+      const key = [u, v, minF, magF, aniso, maxLod].join(',');
+      let id = host.samplers.get(key);
+      if (id === undefined) {
+        const d = { addressModeU: u, addressModeV: v, minFilter: minF, magFilter: magF, mipmapFilter: minF };
+        if (maxLod >= 0) d.lodMaxClamp = maxLod;
+        if (aniso > 1 && minF === 'linear' && magF === 'linear') d.maxAnisotropy = Math.min(16, aniso);
+        id = host.gpuDevice.createSampler(d);
+        host.samplers.set(key, id);
+      }
+      return key;
+    },
+
+    texView(id, mip, n) {
+      const key = id + ':' + mip + ':' + n;
+      let v = host.texViews.get(key);
+      if (!v) {
+        const t = host.textures.get(id);
+        v = t.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: n });
+        host.texViews.set(key, v);
+      }
+      return v;
+    },
+    // Whole-mip clear outside a render pass (color: [r,g,b,a]; depth: a number).
+    texClear(id, mip, r, g, b, a, isDepth, depth) {
+      const t = host.textures.get(id);
+      if (!t) return;
+      const view = t.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
+      const enc = host.gpuDevice.createCommandEncoder();
+      const desc = isDepth
+        ? { colorAttachments: [], depthStencilAttachment: { view, depthClearValue: depth, depthLoadOp: 'clear', depthStoreOp: 'store' } }
+        : { colorAttachments: [{ view, clearValue: { r, g, b, a }, loadOp: 'clear', storeOp: 'store' }] };
+      enc.beginRenderPass(desc).end();
+      host.gpuDevice.queue.submit([enc.finish()]);
+    },
+    texCopy(src, dst, mip, sx, sy, dx, dy, w, h) {
+      const s = host.textures.get(src), d = host.textures.get(dst);
+      if (!s || !d) return;
+      const enc = host.gpuDevice.createCommandEncoder();
+      enc.copyTextureToTexture({ texture: s, mipLevel: mip, origin: [sx, sy, 0] }, { texture: d, mipLevel: mip, origin: [dx, dy, 0] }, [w, h, 1]);
+      host.gpuDevice.queue.submit([enc.finish()]);
+    },
+    texUploadRegion(id, mip, layer, x, y, w, h, bytesPerRow, data) {
+      const t = host.textures.get(id);
+      if (!t) return;
+      host.gpuDevice.queue.writeTexture({ texture: t, mipLevel: mip, origin: [x, y, layer] }, data, { bytesPerRow, rowsPerImage: h }, [w, h, 1]);
+    },
+
+    // desc: JSON from WebGpuRenderPipeline. The GPURenderPipeline itself is made lazily per (depth format, colour formats).
+    pipeCreate(json) {
+      const d = JSON.parse(json), dev = host.gpuDevice;
+      if (host.headless || !dev) return -1;
+      const entries = [];
+      for (const u of d.uniforms) {
+        const V = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+        if (u.kind === 'ubo') entries.push({ binding: 2 * u.b, visibility: V, buffer: { type: 'uniform' } });
+        else if (u.kind === 'texel') entries.push({ binding: 2 * u.b, visibility: V, buffer: { type: 'read-only-storage' } });
+        else { entries.push({ binding: 2 * u.b, visibility: V, texture: { sampleType: 'float' } });
+               entries.push({ binding: 2 * u.b + 1, visibility: V, sampler: { type: 'filtering' } }); }
+      }
+      const bgl = dev.createBindGroupLayout({ label: d.name, entries });
+      const layout = dev.createPipelineLayout({ label: d.name, bindGroupLayouts: [bgl] });
+      const entry = (code, stage) => { const m = new RegExp('@' + stage + '\\s+fn\\s+(\\w+)').exec(code); return m ? m[1] : 'main'; };
+      const mk = (s, stage) => {
+        const module = dev.createShaderModule({ label: d.name + ' ' + stage, code: s.code });
+        module.getCompilationInfo().then(i => { for (const m of i.messages) if (m.type === 'error') console.error('[wgsl]', d.name, stage, m.lineNum + ':' + m.linePos, m.message); });
+        return { module, entryPoint: entry(s.code, stage) };
+      };
+      const id = host.nextPipe++;
+      host.pipes.set(id, { d, bgl, layout, vs: mk(d.vs, 'vertex'), fs: mk(d.fs, 'fragment'), inst: new Map() });
+      return id;
+    },
+    pipeInstance(p, depthFmt, colorFmts) {
+      const key = depthFmt + '|' + colorFmts.join(',');
+      let inst = p.inst.get(key);
+      if (inst !== undefined) return inst;
+      const d = p.d;
+      const desc = { label: d.name, layout: p.layout,
+        vertex: { module: p.vs.module, entryPoint: p.vs.entryPoint, buffers: d.vbufs.map(vb => ({ arrayStride: vb.stride, stepMode: vb.step,
+          attributes: vb.attrs.map(a => ({ shaderLocation: a.loc, offset: a.off, format: a.fmt })) })) },
+        fragment: { module: p.fs.module, entryPoint: p.fs.entryPoint, targets: colorFmts.map((f, i) => {
+          const t = d.targets[Math.min(i, d.targets.length - 1)] || {};
+          const o = { format: f, writeMask: t.mask === undefined ? 15 : t.mask };
+          if (t.blend) o.blend = t.blend;
+          return o; }) },
+        primitive: { topology: d.topo, cullMode: d.cull ? 'back' : 'none', frontFace: 'ccw' } };
+      if (d.topo === 'triangle-strip' || d.topo === 'line-strip') desc.primitive.stripIndexFormat = 'uint32';
+      if (depthFmt !== 'none') {
+        desc.depthStencil = { format: depthFmt, depthWriteEnabled: d.depth ? d.depth.write : false, depthCompare: d.depth ? d.depth.test : 'always' };
+        if (d.depth) { desc.depthStencil.depthBias = d.depth.bias; desc.depthStencil.depthBiasSlopeScale = d.depth.slope; }
+      }
+      try { inst = host.gpuDevice.createRenderPipeline(desc); } catch (e) { console.error('[gpu] pipeline', d.name, e.message); inst = null; }
+      p.inst.set(key, inst);
+      return inst;
+    },
+
+    // spec: {label, w, h, area:[x,y,w,h]|null, colors:[{tex,mip,clear:[r,g,b,a]|null}], depth:{tex,mip,clear:n|null}|null}
+    passBegin(json) {
+      const s = JSON.parse(json), dev = host.gpuDevice;
+      const enc = dev.createCommandEncoder({ label: s.label });
+      const colorAtt = [], colorFmts = [];
+      for (const c of s.colors) {
+        const t = host.textures.get(c.tex);
+        colorFmts.push(t.format);
+        colorAtt.push({ view: t.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1, baseMipLevel: c.mip, mipLevelCount: 1 }),
+          loadOp: c.clear ? 'clear' : 'load', storeOp: 'store', clearValue: c.clear ? { r: c.clear[0], g: c.clear[1], b: c.clear[2], a: c.clear[3] } : undefined });
+      }
+      const desc = { label: s.label, colorAttachments: colorAtt };
+      let depthFmt = 'none';
+      if (s.depth) {
+        const t = host.textures.get(s.depth.tex);
+        depthFmt = t.format;
+        desc.depthStencilAttachment = { view: t.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1, baseMipLevel: s.depth.mip, mipLevelCount: 1 }),
+          depthLoadOp: s.depth.clear !== null ? 'clear' : 'load', depthStoreOp: 'store', depthClearValue: s.depth.clear !== null ? s.depth.clear : undefined };
+        if (t.format.includes('stencil')) { desc.depthStencilAttachment.stencilLoadOp = 'load'; desc.depthStencilAttachment.stencilStoreOp = 'store'; }
+      }
+      const rp = enc.beginRenderPass(desc);
+      const a = s.area || [0, 0, s.w, s.h];
+      rp.setViewport(a[0], s.h - a[1] - a[3], a[2], a[3], 0, 1);
+      rp.setScissorRect(a[0], s.h - a[1] - a[3], a[2], a[3]);
+      host.pass = { enc, rp, w: s.w, h: s.h, area: a, colorFmts, depthFmt, pipe: null, inst: null, binds: [], bgDirty: true, bg: null,
+        vbufs: [], ibuf: null, ifmt: null, bad: false };
+    },
+    passEnd() {
+      const p = host.pass;
+      if (!p) return;
+      p.rp.end();
+      host.gpuDevice.queue.submit([p.enc.finish()]);
+      host.pass = null;
+    },
+    passSetPipeline(id) {
+      const p = host.pass;
+      p.pipe = host.pipes.get(id) || null;
+      p.inst = p.pipe ? host.pipeInstance(p.pipe, p.depthFmt, p.colorFmts) : null;
+      p.bgDirty = true;
+      if (p.inst) p.rp.setPipeline(p.inst);
+    },
+    passBindBuffer(b, id, offset, size) { const p = host.pass; p.binds[b] = { buf: id, offset, size }; p.bgDirty = true; },
+    passBindTexture(b, tex, mip, n, sampler) { const p = host.pass; p.binds[b] = { tex, mip, n, sampler }; p.bgDirty = true; },
+    passSetVertex(slot, id, offset, size) { const p = host.pass; const b = host.buffers.get(id); if (b) p.rp.setVertexBuffer(slot, b, offset, size); },
+    passSetIndex(id, bytes) { const p = host.pass; p.ibuf = host.buffers.get(id) || null; p.ifmt = bytes === 2 ? 'uint16' : 'uint32'; },
+    passScissor(x, y, w, h) { const p = host.pass; p.rp.setScissorRect(x, p.h - y - h, w, h); },
+    passScissorOff() { const p = host.pass; const a = p.area; p.rp.setScissorRect(a[0], p.h - a[1] - a[3], a[2], a[3]); },
+    // Builds the bind group when anything changed; false if the draw cannot be issued.
+    passReady() {
+      const p = host.pass;
+      if (!p || !p.inst) { host.warn('draw without usable pipeline', p && p.pipe && p.pipe.d.name); return false; }
+      if (p.bgDirty) {
+        const entries = [];
+        for (const u of p.pipe.d.uniforms) {
+          const bd = p.binds[u.b];
+          if (!bd) { host.warn('missing uniform ' + u.name + ' for ' + p.pipe.d.name); return false; }
+          if (u.kind === 'tex') {
+            if (bd.tex === undefined) { host.warn('uniform ' + u.name + ' is not a texture'); return false; }
+            entries.push({ binding: 2 * u.b, resource: host.texView(bd.tex, bd.mip, bd.n) });
+            entries.push({ binding: 2 * u.b + 1, resource: host.samplers.get(bd.sampler) });
+          } else {
+            const b = host.buffers.get(bd.buf);
+            if (!b) { host.warn('uniform ' + u.name + ' has no buffer'); return false; }
+            entries.push({ binding: 2 * u.b, resource: { buffer: b, offset: bd.offset, size: Math.max(4, (bd.size + 3) & ~3) } });
+          }
+        }
+        p.bg = host.gpuDevice.createBindGroup({ layout: p.pipe.bgl, entries });
+        p.bgDirty = false;
+        p.rp.setBindGroup(0, p.bg);
+      }
+      return true;
+    },
+    passDrawIndexed(count, instances, first, baseVertex, firstInstance) {
+      const p = host.pass;
+      if (!host.passReady() || !p.ibuf) return;
+      p.rp.setIndexBuffer(p.ibuf, p.ifmt);
+      p.rp.drawIndexed(count, instances, first, baseVertex, firstInstance);
+    },
+    passDraw(count, instances, first, firstInstance) { if (host.passReady()) host.pass.rp.draw(count, instances, first, firstInstance); },
+
     createWindow(w, h, title) {
       host.setTitle(title);
       if (host.headless) { host.width = w; host.height = h; }

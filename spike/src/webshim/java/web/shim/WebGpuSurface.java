@@ -48,6 +48,7 @@ public final class WebGpuSurface implements GpuSurfaceBackend {
     @Override public void present() {
         if (!acquired) return;
         WebHost.surfacePresent();
+        WebGpuBuffer.endFrame();
         blitted = false;
         ReloadDiagnostics.frame();
         acquired = false;

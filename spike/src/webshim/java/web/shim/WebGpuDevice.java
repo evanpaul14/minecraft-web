@@ -64,15 +64,25 @@ public final class WebGpuDevice implements GpuDeviceBackend {
     }
     @Override public GpuQueryPool createTimestampQueryPool(int count) { return new WebGpuQueryPool(count); }
 
-    private static final class Sampler implements GpuSampler {
+    static final class Sampler implements GpuSampler {
         private final AddressMode u, v;
         private final FilterMode min, mag;
         private final int anisotropy;
         private final OptionalDouble maxLod;
         private boolean closed;
+        private String key;
 
         Sampler(AddressMode u, AddressMode v, FilterMode min, FilterMode mag, int anisotropy, OptionalDouble maxLod) {
             this.u = u; this.v = v; this.min = min; this.mag = mag; this.anisotropy = anisotropy; this.maxLod = maxLod;
+        }
+
+        private static String mode(AddressMode m) { return m == AddressMode.REPEAT ? "repeat" : "clamp-to-edge"; }
+        private static String filter(FilterMode f) { return f == FilterMode.LINEAR ? "linear" : "nearest"; }
+
+        /** Host cache key of the GPUSampler for this configuration (created on first use). */
+        String hostKey() {
+            if (key == null) key = WebHost.samplerGet(mode(u), mode(v), filter(min), filter(mag), anisotropy, maxLod.isPresent() ? maxLod.getAsDouble() : -1);
+            return key;
         }
 
         @Override public AddressMode getAddressModeU() { return u; }

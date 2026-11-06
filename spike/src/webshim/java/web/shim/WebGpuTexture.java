@@ -15,7 +15,6 @@ public final class WebGpuTexture implements GpuTexture {
     private final byte[][] data;
     private boolean closed;
     private int gpuId = -2;          // -2 not created yet, -1 not mirrorable, >= 0 host handle
-    private boolean dirty = true;
 
     WebGpuTexture(String label, int usage, GpuFormat format, int width, int height, int layers, int mips) {
         this.label = label;
@@ -30,8 +29,19 @@ public final class WebGpuTexture implements GpuTexture {
     }
 
     public byte[] bytes(int mip) { return data[mip]; }
-    /** Called after the CPU bytes change; the next {@link #sync} uploads them. */
-    public void markDirty() { dirty = true; }
+    /** Render targets live on the GPU only: the CPU bytes are neither written nor uploaded for them. */
+    public boolean gpuOwned() { return (usage & GpuTexture.USAGE_RENDER_ATTACHMENT) != 0; }
+
+    /** Pushes a region of the CPU bytes (just modified) to the GPU copy, if one exists; otherwise creation uploads everything. */
+    public void uploadRegion(int mip, int layer, int x, int y, int w, int h) {
+        if (gpuId < 0 || gpuOwned() || w <= 0 || h <= 0) return;
+        int bpp = format.blockSize();
+        byte[] tmp = new byte[w * h * bpp];
+        for (int row = 0; row < h; row++) System.arraycopy(data[mip], offset(mip, layer, x, y + row), tmp, row * w * bpp, w * bpp);
+        WebHost.texUploadRegion(gpuId, mip, layer, x, y, w, h, w * bpp, org.teavm.jso.typedarrays.Int8Array.copyFromJavaArray(tmp));
+    }
+
+    public int gpuId() { return gpuId; }
 
     /** WebGPU format name for the formats that have an exact equivalent (the RGB* formats do not), or null. */
     static String gpuFormat(GpuFormat f) {
@@ -48,18 +58,17 @@ public final class WebGpuTexture implements GpuTexture {
         };
     }
 
-    /** Creates the GPUTexture on first use and uploads the CPU bytes when they changed. Returns the host handle, or -1. */
+    /** Creates the GPUTexture on first use (uploading the CPU bytes). Returns the host handle, or -1. */
     public int sync() {
         if (closed) return -1;
         if (gpuId == -2) {
             String f = gpuFormat(format);
             gpuId = f == null ? -1 : WebHost.texCreate(f, width, height, layers, mips, label);
-        }
-        if (gpuId >= 0 && dirty) {
-            for (int m = 0; m < mips; m++) {
-                WebHost.texUpload(gpuId, m, getWidth(m), getHeight(m), layers, getWidth(m) * format.blockSize(), org.teavm.jso.typedarrays.Int8Array.copyFromJavaArray(data[m]));
+            if (gpuId >= 0 && !gpuOwned()) {
+                for (int m = 0; m < mips; m++) {
+                    WebHost.texUpload(gpuId, m, getWidth(m), getHeight(m), layers, getWidth(m) * format.blockSize(), org.teavm.jso.typedarrays.Int8Array.copyFromJavaArray(data[m]));
+                }
             }
-            dirty = false;
         }
         return gpuId;
     }

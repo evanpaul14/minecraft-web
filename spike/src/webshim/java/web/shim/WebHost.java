@@ -47,6 +47,36 @@ public final class WebHost {
     /** Draws the texture over the acquired surface texture (stretched to fit). */
     @JSBody(params = "id", script = "mcwebHost.surfaceBlit(id);") public static native void surfaceBlit(int id);
 
+
+    // Buffers, samplers, pipelines and render passes (see web-host.js). Ids are host handles; -1 means no GPU.
+    @JSBody(params = {"size", "label"}, script = "return mcwebHost.bufCreate(size, label);") public static native int bufCreate(int size, String label);
+    @JSBody(params = {"id", "offset", "data"}, script = "mcwebHost.bufWrite(id, offset, data);") public static native void bufWrite(int id, int offset, Int8Array data);
+    @JSBody(params = {"src", "so", "dst", "dof", "n"}, script = "mcwebHost.bufCopy(src, so, dst, dof, n);") public static native void bufCopy(int src, int so, int dst, int dof, int n);
+    @JSBody(params = "id", script = "mcwebHost.bufDestroy(id);") public static native void bufDestroy(int id);
+    @JSBody(params = {"u", "v", "min", "mag", "aniso", "maxLod"}, script = "return mcwebHost.samplerGet(u, v, min, mag, aniso, maxLod);")
+    public static native String samplerGet(String u, String v, String min, String mag, int aniso, double maxLod);
+    @JSBody(params = {"id", "mip", "r", "g", "b", "a", "isDepth", "depth"}, script = "mcwebHost.texClear(id, mip, r, g, b, a, isDepth, depth);")
+    public static native void texClear(int id, int mip, double r, double g, double b, double a, boolean isDepth, double depth);
+    @JSBody(params = {"src", "dst", "mip", "sx", "sy", "dx", "dy", "w", "h"}, script = "mcwebHost.texCopy(src, dst, mip, sx, sy, dx, dy, w, h);")
+    public static native void texCopy(int src, int dst, int mip, int sx, int sy, int dx, int dy, int w, int h);
+    @JSBody(params = {"id", "mip", "layer", "x", "y", "w", "h", "bpr", "data"}, script = "mcwebHost.texUploadRegion(id, mip, layer, x, y, w, h, bpr, data);")
+    public static native void texUploadRegion(int id, int mip, int layer, int x, int y, int w, int h, int bytesPerRow, Int8Array data);
+    @JSBody(params = "json", script = "return mcwebHost.pipeCreate(json);") public static native int pipeCreate(String json);
+    @JSBody(params = "json", script = "mcwebHost.passBegin(json);") public static native void passBegin(String json);
+    @JSBody(script = "mcwebHost.passEnd();") public static native void passEnd();
+    @JSBody(params = "id", script = "mcwebHost.passSetPipeline(id);") public static native void passSetPipeline(int id);
+    @JSBody(params = {"b", "id", "offset", "size"}, script = "mcwebHost.passBindBuffer(b, id, offset, size);") public static native void passBindBuffer(int b, int id, int offset, int size);
+    @JSBody(params = {"b", "tex", "mip", "n", "sampler"}, script = "mcwebHost.passBindTexture(b, tex, mip, n, sampler);")
+    public static native void passBindTexture(int b, int tex, int mip, int n, String sampler);
+    @JSBody(params = {"slot", "id", "offset", "size"}, script = "mcwebHost.passSetVertex(slot, id, offset, size);") public static native void passSetVertex(int slot, int id, int offset, int size);
+    @JSBody(params = {"id", "bytes"}, script = "mcwebHost.passSetIndex(id, bytes);") public static native void passSetIndex(int id, int bytes);
+    @JSBody(params = {"x", "y", "w", "h"}, script = "mcwebHost.passScissor(x, y, w, h);") public static native void passScissor(int x, int y, int w, int h);
+    @JSBody(script = "mcwebHost.passScissorOff();") public static native void passScissorOff();
+    @JSBody(params = {"count", "instances", "first", "base", "firstInstance"}, script = "mcwebHost.passDrawIndexed(count, instances, first, base, firstInstance);")
+    public static native void passDrawIndexed(int count, int instances, int first, int base, int firstInstance);
+    @JSBody(params = {"count", "instances", "first", "firstInstance"}, script = "mcwebHost.passDraw(count, instances, first, firstInstance);")
+    public static native void passDraw(int count, int instances, int first, int firstInstance);
+
     @JSBody(script = "return mcwebHost.poll();") public static native Event poll();
     @JSBody(script = "mcwebHost.flushInput();") public static native void flushInput();
 

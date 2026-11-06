@@ -13,7 +13,7 @@ final class WebGpuTransientMemory implements TransientMemory {
     private static ByteBuffer alloc(long size) { return ByteBuffer.allocate((int) size).order(ByteOrder.nativeOrder()); }
 
     private GpuBufferSlice slice(int usage, long size) {
-        WebGpuBuffer b = new WebGpuBuffer(() -> "transient", usage, size);
+        WebGpuBuffer b = WebGpuBuffer.transientBuffer(() -> "transient", usage, size);
         return new GpuBufferSlice(b, 0, size);
     }
 
