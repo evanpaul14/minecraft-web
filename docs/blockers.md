@@ -349,3 +349,9 @@ and the pipeline is re-instanced and re-set if the mask changed. Onboarding scre
 ### Iteration 28: multi/indirect draws
 `WebGpuDevice` reports all `DeviceFeatures` false (incl. multiDrawDirect*/indirect), and `FrontendRenderPass` throws or falls back before reaching the backend,
 so these paths are unreachable. The `WebGpuRenderPass` stubs now throw instead of silently counting (takes effect on the next full Java build; not rebuilt).
+
+### Iteration 29: STBImageResize / STBImageWrite / upcall registry
+New shims: `org_lwjgl_stb_STBImageResize` (box filter down, bilinear up, interleaved u8), `org_lwjgl_stb_STBImageWrite` (PNG via stored-deflate, own CRC/Adler, delivered
+through the callback), `org_lwjgl_system_Upcalls` (callback "addresses" are keys into a registry, so `STBIWriteCallback` constructs without native closures).
+Build OK (5m25s); run reaches the Mojang loading screen and then resource reload (sounds: "audio is not available on the web yet" -> sound system disabled).
+The new natives are not yet exercised at runtime (no screenshot/resize path hit); the loading screen is shown at the 70 s screenshot because the DataFixer init takes ~18 s.
