@@ -25,6 +25,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }
   const shot = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]);
   if (shot) fs.writeFileSync(prefix + '.png', Buffer.from(shot.data, 'base64')); else lines.push('NOTE: screenshot timed out (main thread busy)');
+  if (process.env.EVAL) {
+    const r = await Promise.race([send('Runtime.evaluate', { expression: process.env.EVAL, awaitPromise: true, returnByValue: true }), sleep(20000).then(() => null)]);
+    lines.push('EVAL: ' + (r ? JSON.stringify(r.result && (r.result.value ?? r.result.description) ) : 'timed out'));
+  }
+  if (process.env.DUMP) {
+    const r = await Promise.race([send('Runtime.evaluate', { expression: `mcwebDumpTex(${JSON.stringify(process.env.DUMP)}, ${+process.env.DUMP_MIP || 0})`, awaitPromise: true, returnByValue: true }), sleep(20000).then(() => null)]);
+    for (const t of (r && r.result && r.result.value) || []) { const f = `${prefix}-tex${t.id}-${t.label.replace(/\W+/g, '_')}-${t.w}x${t.h}.png`; fs.writeFileSync(f, Buffer.from(t.png.split(',')[1], 'base64')); lines.push('DUMPED ' + f); }
+    if (!r) lines.push('NOTE: texture dump timed out');
+  }
   ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
   fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   console.log(lines.length, 'console lines ->', prefix + '.log');

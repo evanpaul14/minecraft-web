@@ -47,6 +47,31 @@
   const CURSORS = ['default', 'text', 'wait', 'crosshair', 'progress', 'nwse-resize', 'nesw-resize', 'ew-resize',
     'ns-resize', 'move', 'not-allowed', 'pointer'];
 
+
+  // The game's matrices and UVs assume GL render-target memory order (row 0 = NDC y -1); WebGPU has row 0 at NDC y +1.
+  // Negate clip-space y at the end of every vertex entry point so render targets match GL byte for byte.
+  const stripAttrs = (t) => t.replace(/@\w+(\([^)]*\))?\s*/g, '');
+  function flipVertexY(code, name) {
+    const m = /@vertex\s+fn\s+(\w+)\s*\(/.exec(code);
+    if (!m) return code;
+    let i = m.index + m[0].length, depth = 1;
+    const ps = i;
+    while (i < code.length && depth > 0) { const c = code[i++]; if (c === '(') depth++; else if (c === ')') depth--; }
+    const params = code.slice(ps, i - 1);
+    const rm = /^\s*->\s*([^{]+?)\s*\{/.exec(code.slice(i));
+    const ret = rm && stripAttrs(rm[1]).trim();
+    const sm = ret && new RegExp('struct\\s+' + ret + '\\s*\\{([^}]*)\\}').exec(code);
+    const pm = sm && /@builtin\(position\)\s*(?:@invariant\s*)?(\w+)/.exec(sm[1]);
+    if (!pm) { console.warn('[wgsl] cannot flip clip y for', name); return code; }
+    const args = []; let d = 0, cur = '';
+    for (const c of params + ',') { if (c === '(' || c === '<') d++; else if (c === ')' || c === '>') d--; if (c === ',' && d === 0) { if (cur.trim()) args.push(cur.trim()); cur = ''; } else cur += c; }
+    const plain = args.map(stripAttrs);
+    const names = plain.map(a => a.split(':')[0].trim());
+    const fn = m[1], bodyStart = i + rm[0].length;
+    return code.slice(0, m.index) + 'fn ' + fn + '_orig(' + plain.join(', ') + ') -> ' + ret + ' {' + code.slice(bodyStart)
+      + '\n@vertex fn ' + fn + '(' + params + ') -> ' + ret + ' {\n  var o = ' + fn + '_orig(' + names.join(', ') + ');\n  o.' + pm[1] + '.y = -o.' + pm[1] + '.y;\n  return o;\n}\n';
+  }
+
   const host = {
     canvas: null,
     width: 854, height: 480, x: 0, y: 0, dpr: 1,
@@ -123,7 +148,7 @@
           struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
           @vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
             var p = array(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
-            var o: VOut; o.pos = vec4f(p[i], 0, 1); o.uv = vec2f((p[i].x + 1) * 0.5, (1 - p[i].y) * 0.5); return o;
+            var o: VOut; o.pos = vec4f(p[i], 0, 1); o.uv = vec2f((p[i].x + 1) * 0.5, (p[i].y + 1) * 0.5); return o;
           }
           @group(0) @binding(0) var src: texture_2d<f32>;
           @group(0) @binding(1) var smp: sampler;
@@ -155,7 +180,10 @@
       host.buffers.set(id, b);
       return id;
     },
-    bufWrite(id, offset, data) { const b = host.buffers.get(id); if (b) host.gpuDevice.queue.writeBuffer(b, offset, data); },
+    bufWrite(id, offset, data) {
+      const b = host.buffers.get(id);
+      if (b) host.gpuDevice.queue.writeBuffer(b, offset, data);
+    },
     bufCopy(src, so, dst, d_o, n) {
       const s = host.buffers.get(src), d = host.buffers.get(dst);
       if (!s || !d) return;
@@ -238,9 +266,10 @@
       const layout = dev.createPipelineLayout({ label: d.name, bindGroupLayouts: [bgl] });
       const entry = (code, stage) => { const m = new RegExp('@' + stage + '\\s+fn\\s+(\\w+)').exec(code); return m ? m[1] : 'main'; };
       const mk = (s, stage) => {
-        const module = dev.createShaderModule({ label: d.name + ' ' + stage, code: s.code });
+        const code = stage === 'vertex' ? flipVertexY(s.code, d.name) : s.code;
+        const module = dev.createShaderModule({ label: d.name + ' ' + stage, code });
         module.getCompilationInfo().then(i => { for (const m of i.messages) if (m.type === 'error') console.error('[wgsl]', d.name, stage, m.lineNum + ':' + m.linePos, m.message); });
-        return { module, entryPoint: entry(s.code, stage) };
+        return { module, entryPoint: entry(code, stage) };
       };
       const id = host.nextPipe++;
       host.pipes.set(id, { d, bgl, layout, vs: mk(d.vs, 'vertex'), fs: mk(d.fs, 'fragment'), inst: new Map(), cube });
@@ -259,7 +288,7 @@
           const o = { format: f, writeMask: t.mask === undefined ? 15 : t.mask };
           if (t.blend) o.blend = t.blend;
           return o; }) },
-        primitive: { topology: d.topo, cullMode: d.cull ? 'back' : 'none', frontFace: 'ccw' } };
+        primitive: { topology: d.topo, cullMode: d.cull ? 'back' : 'none', frontFace: 'cw' } };
       if (d.topo === 'triangle-strip' || d.topo === 'line-strip') desc.primitive.stripIndexFormat = 'uint32';
       if (depthFmt !== 'none') {
         desc.depthStencil = { format: depthFmt, depthWriteEnabled: d.depth ? d.depth.write : false, depthCompare: d.depth ? d.depth.test : 'always' };
@@ -292,8 +321,8 @@
       }
       const rp = enc.beginRenderPass(desc);
       const a = s.area || [0, 0, s.w, s.h];
-      rp.setViewport(a[0], s.h - a[1] - a[3], a[2], a[3], 0, 1);
-      rp.setScissorRect(a[0], s.h - a[1] - a[3], a[2], a[3]);
+      rp.setViewport(a[0], a[1], a[2], a[3], 0, 1);
+      rp.setScissorRect(a[0], a[1], a[2], a[3]);
       host.pass = { enc, rp, w: s.w, h: s.h, area: a, colorFmts, depthFmt, pipe: null, inst: null, binds: [], bgDirty: true, bg: null,
         vbufs: [], ibuf: null, ifmt: null, bad: false };
     },
@@ -311,12 +340,12 @@
       p.bgDirty = true;
       if (p.inst) p.rp.setPipeline(p.inst);
     },
-    passBindBuffer(b, id, offset, size) { const p = host.pass; p.binds[b] = { buf: id, offset, size }; p.bgDirty = true; },
+    passBindBuffer(b, id, offset, size) { const p = host.pass;  p.binds[b] = { buf: id, offset, size }; p.bgDirty = true; },
     passBindTexture(b, tex, mip, n, sampler) { const p = host.pass; p.binds[b] = { tex, mip, n, sampler }; p.bgDirty = true; },
-    passSetVertex(slot, id, offset, size) { const p = host.pass; const b = host.buffers.get(id); if (b) p.rp.setVertexBuffer(slot, b, offset, size); },
+    passSetVertex(slot, id, offset, size) { const p = host.pass;  const b = host.buffers.get(id); if (b) p.rp.setVertexBuffer(slot, b, offset, size); },
     passSetIndex(id, bytes) { const p = host.pass; p.ibuf = host.buffers.get(id) || null; p.ifmt = bytes === 2 ? 'uint16' : 'uint32'; },
-    passScissor(x, y, w, h) { const p = host.pass; p.rp.setScissorRect(x, p.h - y - h, w, h); },
-    passScissorOff() { const p = host.pass; const a = p.area; p.rp.setScissorRect(a[0], p.h - a[1] - a[3], a[2], a[3]); },
+    passScissor(x, y, w, h) { const p = host.pass; p.rp.setScissorRect(x, y, w, h); },
+    passScissorOff() { const p = host.pass; const a = p.area; p.rp.setScissorRect(a[0], a[1], a[2], a[3]); },
     // Builds the bind group when anything changed; false if the draw cannot be issued.
     passReady() {
       const p = host.pass;
@@ -478,4 +507,26 @@
   };
 
   g.mcwebHost = host;
+
+  // Debug: read back rgba8unorm textures whose label matches `re`; returns [{id,label,w,h,mip,png(dataURL)}].
+  g.mcwebDumpTex = async (re, mip = 0) => {
+    const dev = host.gpuDevice, out = [], rx = new RegExp(re);
+    for (const [id, t] of host.textures) {
+      if (!rx.test(t.label || '') || t.format !== 'rgba8unorm' || mip >= t.mipLevelCount) continue;
+      const w = Math.max(1, t.width >> mip), h = Math.max(1, t.height >> mip), bpr = (w * 4 + 255) & ~255;
+      const buf = dev.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const enc = dev.createCommandEncoder();
+      enc.copyTextureToBuffer({ texture: t, mipLevel: mip }, { buffer: buf, bytesPerRow: bpr }, [w, h, 1]);
+      dev.queue.submit([enc.finish()]);
+      await buf.mapAsync(GPUMapMode.READ);
+      const src = new Uint8Array(buf.getMappedRange()), px = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) px.set(src.subarray(y * bpr, y * bpr + w * 4), y * w * 4);
+      buf.unmap();
+      const c = new OffscreenCanvas(w, h); c.getContext('2d').putImageData(new ImageData(px, w, h), 0, 0);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      const url = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+      out.push({ id, label: t.label, w, h, mip, png: url });
+    }
+    return out;
+  };
 })(globalThis);

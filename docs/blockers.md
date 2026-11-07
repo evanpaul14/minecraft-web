@@ -328,3 +328,14 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - **Host fixes (web-host.js, no rebuild needed):** uniform buffers are allocated and bound in multiples of 16 bytes (WGSL pads the struct: 12 -> 16, 140 -> 144); `samplerCube` bindings (detected as `texture_cube` in the WGSL) use `viewDimension: 'cube'` in the layout and a 6-layer cube view. After these, no `[gpu]`/`[wgsl]`/validation warnings. Counters: `[gpu] stats` every 120 frames (frames, blits, passes, draws, dropped).
 - **Result:** the `AccessibilityOnboardingScreen` renders: logo, text, layout. About 12 passes and 160 draws per frame, 0 dropped.
 - **Visible bugs:** (1) the panorama background is flat grey (cube draw produces nothing or the blur chain loses it); (2) button backgrounds and icon sprites from the GUI atlas show as garbage/wrong sprites (atlas texture regions, probably sprite upload or UV/atlas copy order); (3) the screen looks stretched in the harness page layout only (canvas CSS), not checked.
+
+## Iteration 26 (Phase 3): both visible bugs resolved (host-side only, no rebuild)
+- **Panorama is not a bug.** All six `textures/gui/title/background/panorama_N.png` (and the overlay) in the 26.3 jar are 1x1 solid-colour PNGs, so the flat grey-blue background is the correct output.
+- **Garbage sprites = render targets were vertically mirrored relative to GL.** The atlas dump showed the whole GUI atlas upside down and bottom-aligned. The game's matrices and UVs assume GL/Vulkan render-target memory order (row 0 = clip y -1); WebGPU puts row 0 at clip y +1. The sprites are drawn into the atlas by `animate_sprite_*` passes, so they landed mirrored while the UVs expected GL layout. Fix, all in `web-host.js`:
+  - `flipVertexY` rewrites every vertex WGSL entry point (wrapper `fn main_orig` + `@vertex fn main` that negates the position `y`); done in JS so the shader translator does not need a rebuild.
+  - Viewport and scissor now use the API's y directly (the Vulkan backend passes it through unchanged); the old `h - y - h` conversion is gone.
+  - `frontFace` is `cw` (the y negation flips winding); the surface blit samples `uv.y = (clipY + 1) / 2` (render targets are in GL memory order now, so the blit flips).
+  - Result: buttons, icons and the logo draw correctly. Assumption 2 of iteration 24 (output not Y-flipped) was wrong; assumption 3 and the one-pass hazard did not show up (a temporary overlap detector for buffer ranges rewritten inside a pass found nothing).
+- **Debug tooling (cdp-run.cjs):** `DUMP=<label regex> [DUMP_MIP=n]` reads back rgba8 textures to `<prefix>-tex<id>-...png` (labels are mostly empty, so use `^` and delete the many 16x16 sprite dumps; the GUI atlas is the 1024x1024 one). `EVAL=<js>` evaluates an expression in the page and logs the result.
+- Still open: canvas looks stretched in the harness page layout (CSS, not checked); the other items listed under "Next".
+
