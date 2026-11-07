@@ -374,3 +374,13 @@ The new natives are not yet exercised at runtime (no screenshot/resize path hit)
 - The Continue click logs `ReportedException: mouseClicked event handler` ("Error executing task on Client"); non-fatal, cause not shown (wasm stack traces are `FakeClass.fakeMethod`).
 - Tooling: `cdp-run.cjs` gained `PRE=<js>` (runs before page scripts), e.g. `PRE='globalThis.mcwebDiagnostics=1'` makes `ReloadDiagnostics` print `[diag]` (current screen, reload state) every 600 frames.
 - No JDK 25 on this machine (javap fails on class version 69), so bytecode reading needs a JDK 25 install or a decompiler. Next: install JDK 25 and read `CreateWorldScreen.openFresh`/`WorldLoader.load`, or add probe logging in a shim and rebuild (about 6 min).
+
+### Iteration 33 (Phase 4): world creation gets through to "Loading terrain..."
+Found with `PAUSE_EXC=1 [EXC_MAX=n]` in `cdp-run.cjs` (pauses on every thrown exception after the last click, logs the top frames, resumes; known noisy ones are filtered). Each fix was one failure further down the Singleplayer -> Create New World path:
+- `Module.getLayer()` returned null, so `JvmProfiler.<clinit>` NPE'd inside `Commands.<init>`, failing the WorldLoader future (the silent "Preparing for world creation..." hang). Now returns an empty `ModuleLayer`.
+- `FileChannel.open` (DirectoryLock `session.lock`) threw. New `java.nio.channels.MemoryFileChannel`: in-memory contents per absolute path, locks always succeed, `map` unsupported. Not persistent; a real virtual filesystem (OPFS/IndexedDB) is still Phase 2 work, and region files will go through this too.
+- `GZIPOutputStream.flush()` (level.dat) hit jzlib Z_BUF_ERROR (-5) when nothing was pending; stubbed to a no-op (`webshim-stubs.txt`).
+- `MinecraftServer.initializeKeyPair` -> `Crypt.<clinit>` (Crypt is stubbed to throw) killed the integrated server thread; stubbed to a no-op (the in-memory connection never uses the key pair).
+- Result: the integrated server starts and the client shows "Loading terrain...".
+- Still throwing but non-fatal so far: `Files.delete`/`deleteIfExists` (DefaultFileSystemProvider), `Files.getFileStore` (low disk space check), `MessageDigest.clone` probe in Guava, `Class.getDeclaredConstructor` in Gson java.time adapters.
+- Build setup: JDK 25 is at `/opt/homebrew/opt/openjdk@25` (not the default java_home); build with `JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home gradle generateWasmGC` (3.5-4 min).

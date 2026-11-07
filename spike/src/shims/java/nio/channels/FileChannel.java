@@ -3,7 +3,7 @@ package java.nio.channels;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-/** Web shim: type only. Nothing hands out a FileChannel (file I/O goes through the OPFS-backed filesystem). */
+/** Web shim: channels are backed by an in-memory store keyed by path (not persistent yet; a real virtual filesystem comes later). */
 public abstract class FileChannel implements AutoCloseable {
     public static class MapMode {
         public static final MapMode READ_ONLY = new MapMode("READ_ONLY");
@@ -17,7 +17,7 @@ public abstract class FileChannel implements AutoCloseable {
     protected FileChannel() {}
 
     public static FileChannel open(java.nio.file.Path path, java.nio.file.OpenOption... options) throws IOException {
-        throw new UnsupportedOperationException("FileChannel.open: file channels are not implemented on the web yet");
+        return MemoryFileChannel.open(path.toAbsolutePath().normalize().toString(), options);
     }
 
     public abstract int read(ByteBuffer dst) throws IOException;

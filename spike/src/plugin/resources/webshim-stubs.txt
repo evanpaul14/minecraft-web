@@ -66,3 +66,9 @@ throw net.minecraft.client.server.LanServerPinger
 # --- Host introspection / native bindings (JNA, oshi): unreachable in a browser ---
 throw oshi.*
 throw com.sun.jna.*
+
+# --- GZIP flush after nothing pending makes jzlib return Z_BUF_ERROR (-5), which TeaVM turns into an exception; JDK treats it as a no-op ---
+empty java.util.zip.GZIPOutputStream.flush
+
+# --- Integrated server: the RSA key pair is only for online-mode login handshakes (Phase 6); the in-memory connection never uses it ---
+empty net.minecraft.server.MinecraftServer.initializeKeyPair
