@@ -396,3 +396,8 @@ Found with `PAUSE_EXC=1 [EXC_MAX=n]` in `cdp-run.cjs` (pauses on every thrown ex
 - Click "regression" was two bugs: (1) the default headless viewport is 577 px tall, so the 60vh canvas is 346 px and clicks at y=378 landed below it; use `VP=1280,720` in `cdp-run.cjs` (Continue 640,463; Singleplayer 640,213; Create New World 560,463). (2) The host never pushed an initial window-size event, so the game window stayed 854x480 and mouse positions were scaled by 1254/854; the host now pushes both size events on the first ResizeObserver callback.
 - `LockSupport.park*` now sleeps 1 ms on non-main fibers; the render loop stays alive during terrain generation (screenshot works, progress bar shown on "Loading terrain...").
 - Next: run longer (>5 min after the Create click) to see whether spawn preparation finishes and the world renders.
+
+## Iteration 36: root cause of the stall at "Loading terrain"
+- The server finished loading all 529 spawn chunks; the Create New World click handler then threw `NoSuchMethodException` from netty's `ReflectiveChannelFactory` (`Class.getConstructor` is unavailable in the WasmGC build for `LocalServerChannel`). Fix: `web.shim.io_netty_bootstrap_AbstractBootstrap.override_channel` builds the two local channels directly. Verification run pending.
+- Also stubbed `LevelLoadingScreen.extractChunksForRendering` (quadratic `GuiRenderState.hasIntersection` hogged the CPU); `ReloadDiagnostics` now prints server chunk counts; `cdp-run.cjs` gained `VP`, `SAMPLE`, `EXC_ALL`, `EXC_DEPTH`.
+- Disk-full incident: every `cdp-run.cjs` run left a 100+ MB Chrome profile in `$TMPDIR` (78 of them, 12 GB). The driver now sweeps stale `mcweb-*` profiles at start and removes its own on exit/signal/crash.

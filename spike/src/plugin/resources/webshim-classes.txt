@@ -90,3 +90,4 @@ web.shim.org_lwjgl_system_Upcalls
 web.shim.net_minecraft_server_packs_resources_PreparableReloadListener
 web.shim.net_minecraft_server_packs_resources_SimpleReloadInstance
 web.shim.net_minecraft_client_sounds_SoundEngineExecutor
+web.shim.io_netty_bootstrap_AbstractBootstrap

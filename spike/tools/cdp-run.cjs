@@ -4,21 +4,30 @@ const { spawn } = require('child_process'), fs = require('fs'), os = require('os
 const secs = +process.argv[2] || 60, prefix = process.argv[3] || 'build/cdp', port = 9333;
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 try { require('child_process').execSync('pkill -f remote-debugging-port=9333'); } catch {} // a stale Chrome on the port would silently host the run
+// Each run gets a throwaway Chrome profile (100+ MB). Sweep leftovers from crashed runs first, and always remove ours on exit,
+// otherwise they pile up in $TMPDIR until the disk is full.
+for (const d of fs.readdirSync(os.tmpdir())) if (d.startsWith('mcweb-')) fs.rmSync(path.join(os.tmpdir(), d), { recursive: true, force: true });
+const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcweb-'));
+const cleanup = () => { try { require('child_process').execSync('pkill -f remote-debugging-port=9333'); } catch {} try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {} };
+process.on('exit', cleanup);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(1));
+process.on('uncaughtException', e => { console.error(e); process.exit(1); });
 const proc = spawn(chrome, ['--headless=new', '--enable-unsafe-webgpu', '--use-angle=metal', '--remote-debugging-port=' + port,
-  '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'mcweb-')), '--window-size=1280,720', 'about:blank'], { stdio: 'ignore' });
+  '--user-data-dir=' + profileDir, '--window-size=1280,720', 'about:blank'], { stdio: 'ignore' });
 const get = (u) => new Promise((res, rej) => http.get(u, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => res(JSON.parse(d))); }).on('error', rej));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   let targets; for (let i = 0; i < 50; i++) { try { targets = await get(`http://127.0.0.1:${port}/json`); break; } catch { await sleep(200); } }
   const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
   await new Promise(r => ws.onopen = r);
-  let excOn = false, excCount = 0; let id = 0; const pending = new Map(), lines = [];
+  let sampling = false, excOn = false, excCount = 0; let id = 0; const pending = new Map(), lines = [];
   const send = (method, params = {}) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
   ws.onmessage = ev => { const m = JSON.parse(ev.data);
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result); pending.delete(m.id); }
     else if (m.method === 'Runtime.consoleAPICalled') lines.push(m.params.type + ': ' + m.params.args.map(a => a.value ?? a.description ?? '').join(' '));
     else if (m.method === 'Runtime.exceptionThrown') lines.push('EXCEPTION: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
-    else if (m.method === 'Debugger.paused' && m.params.reason === 'exception' && excOn) { const top = (m.params.callFrames[0] || {}).functionName || ''; if (!/readAttributes|SystemReport|oshi|Narrator|XMLHttpRequest|rethrowJs|throwException|Request::|RealmsClient|XHRURL/.test(top + (m.params.callFrames[1] || {}).functionName) && excCount++ < (+process.env.EXC_MAX || 6)) lines.push('EXC-PAUSE ' + JSON.stringify(m.params.data && (m.params.data.description || m.params.data.value) || '').slice(0, 300) + '\n' + m.params.callFrames.slice(0, 30).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber).join('\n')); ws.send(JSON.stringify({ id: ++id, method: 'Debugger.resume' })); }
+    else if (m.method === 'Debugger.paused' && m.params.reason === 'exception' && excOn) { const top = (m.params.callFrames[0] || {}).functionName || ''; if (process.env.EXC_ALL || !/readAttributes|SystemReport|oshi|Narrator|XMLHttpRequest|rethrowJs|throwException|Request::|RealmsClient|XHRURL/.test(top + (m.params.callFrames[1] || {}).functionName) && excCount++ < (+process.env.EXC_MAX || 6)) lines.push('EXC-PAUSE ' + JSON.stringify(m.params.data && (m.params.data.description || m.params.data.value) || '').slice(0, 300) + '\n' + m.params.callFrames.slice(0, +process.env.EXC_DEPTH || 30).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber).join('\n')); ws.send(JSON.stringify({ id: ++id, method: 'Debugger.resume' })); }
+    else if (m.method === 'Debugger.paused' && sampling) { lines.push('SAMPLE ' + m.params.callFrames.slice(0, 14).map(f => f.functionName.replace(/^\$/, '')).join(' < ')); ws.send(JSON.stringify({ id: ++id, method: 'Debugger.resume' })); }
     else if (m.method === 'Debugger.paused') lines.push('PAUSED STACK:\n' + m.params.callFrames.slice(0, 40).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber + ':' + f.location.columnNumber).join('\n'));
     else if (m.method === 'Log.entryAdded') lines.push('log.' + m.params.entry.level + ': ' + m.params.entry.text); };
   await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable'); await send('Debugger.enable');
@@ -47,6 +56,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     for (const t of (r && r.result && r.result.value) || []) { const f = `${prefix}-tex${t.id}-${t.label.replace(/\W+/g, '_')}-${t.w}x${t.h}.png`; fs.writeFileSync(f, Buffer.from(t.png.split(',')[1], 'base64')); lines.push('DUMPED ' + f); }
     if (!r) lines.push('NOTE: texture dump timed out');
   }
+  if (+process.env.SAMPLE) { sampling = true; for (let i = 0; i < +process.env.SAMPLE; i++) { await send('Debugger.pause'); await sleep(700 + (i * 137) % 500); } sampling = false; await sleep(500); } // SAMPLE=n: n stack samples at varying intervals ('SAMPLE' lines), to see which fibers are running
   ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
   fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   console.log(lines.length, 'console lines ->', prefix + '.log');

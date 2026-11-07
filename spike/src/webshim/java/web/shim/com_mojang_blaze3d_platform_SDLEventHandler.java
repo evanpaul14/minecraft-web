@@ -57,7 +57,13 @@ public final class com_mojang_blaze3d_platform_SDLEventHandler {
                 case WebHost.MOUSE_UP: {
                     int action = e.getT() == WebHost.MOUSE_DOWN ? 1 : 0;
                     MouseButtonInfo button = new MouseButtonInfo(e.getI1(), WebHost.mods());
-                    mc.execute(() -> mc.mouseHandler.onButton(handle, button, action));
+                    mc.execute(() -> {
+                        try { mc.mouseHandler.onButton(handle, button, action); }
+                        catch (Throwable t) { // surfaces the real cause of a "mouseClicked event handler" crash (the stack is not symbolized)
+                            for (Throwable c = t; c != null; c = c.getCause() == c ? null : c.getCause()) System.out.println("[click-crash] " + c.getClass().getName() + ": " + c.getMessage());
+                            throw t;
+                        }
+                    });
                     break;
                 }
                 case WebHost.MOUSE_WHEEL: {

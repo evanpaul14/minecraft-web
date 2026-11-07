@@ -72,3 +72,6 @@ empty java.util.zip.GZIPOutputStream.flush
 
 # --- Integrated server: the RSA key pair is only for online-mode login handshakes (Phase 6); the in-memory connection never uses it ---
 empty net.minecraft.server.MinecraftServer.initializeKeyPair
+
+# --- Loading screen chunk grid: quadratic GuiRenderState.hasIntersection per frame starves the server fiber of CPU; cosmetic only ---
+empty net.minecraft.client.gui.screens.LevelLoadingScreen.extractChunksForRendering

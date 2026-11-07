@@ -30,7 +30,7 @@ public final class ReloadDiagnostics {
         if (on == null) on = enabled();
         if (!on) return;
         ++frames;
-        if (frames % 600 == 0) {
+        if (frames % 300 == 0) {
             net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
             net.minecraft.client.gui.screens.Screen screen = mc == null || mc.gui == null ? null : mc.gui.screen();
             System.out.println("[diag] frame " + frames + " millis=" + net.minecraft.util.Util.getMillis() + " nanos=" + System.nanoTime()
@@ -43,6 +43,21 @@ public final class ReloadDiagnostics {
                     + " mouse=" + mc.mouseHandler.xpos() + "," + mc.mouseHandler.ypos()
                     + " scaled=" + mc.mouseHandler.getScaledXPos(mc.getWindow()) + "," + mc.mouseHandler.getScaledYPos(mc.getWindow()))
                 + (instance == null ? " reload=none" : " reload.done=" + instance.isDone() + " progress=" + instance.getActualProgress()));
+        }
+        if (frames % 300 == 0) {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            net.minecraft.server.MinecraftServer srv = mc == null ? null : mc.getSingleplayerServer();
+            if (srv != null) {
+                StringBuilder sb = new StringBuilder("[diag] server pending=" + srv.getPendingTasksCount() + " running=" + srv.isRunning());
+                try {
+                    for (net.minecraft.server.level.ServerLevel l : srv.getAllLevels()) {
+                        net.minecraft.server.level.ServerChunkCache cc = l.getChunkSource();
+                        sb.append(" | ").append(l.dimension().identifier()).append(" loaded=").append(cc.getLoadedChunksCount())
+                            .append(" cc.pending=").append(cc.getPendingTasksCount()).append(" stats=").append(cc.gatherStats());
+                    }
+                } catch (Throwable t) { sb.append(" err=").append(t); }
+                System.out.println(sb);
+            }
         }
         if (frames % 300 != 0 || NAMES.isEmpty()) return;
         StringBuilder pending = new StringBuilder();
