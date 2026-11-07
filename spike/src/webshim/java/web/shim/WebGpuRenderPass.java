@@ -15,7 +15,8 @@ import org.lwjgl.PointerBuffer;
 /**
  * Forwards state and draws to the host's GPURenderPassEncoder (opened by {@link WebGpuCommandEncoder#createRenderPass}, closed
  * by submitRenderPass). Buffers and textures are synced to the GPU at the moment they are bound, so the data a draw sees is
- * what the CPU wrote before it. Indirect and multi draws are not supported yet.
+ * what the CPU wrote before it. Multi and indirect draws are unreachable: the device advertises none of those DeviceFeatures, and the frontend
+ * throws (or falls back to plain draws) before calling the backend, so the stubs below fail loudly instead of drawing nothing.
  */
 final class WebGpuRenderPass implements RenderPassBackend {
     static WebGpuRenderPass current;
@@ -78,11 +79,12 @@ final class WebGpuRenderPass implements RenderPassBackend {
         if (live) WebHost.passDraw(count, instances, first, firstInstance);
     }
 
-    @Override public void multiDrawIndexed(IntBuffer a, int b, int c, int d) { draws++; }
-    @Override public void multiDrawIndexed(PointerBuffer a, IntBuffer b, IntBuffer c, int d) { draws++; }
-    @Override public void drawIndexedIndirect(GpuBufferSlice slice, int count) { draws++; }
-    @Override public void multiDraw(IntBuffer a, int b, int c, int d) { draws++; }
-    @Override public void multiDraw(IntBuffer a, IntBuffer b, int c) { draws++; }
-    @Override public void drawIndirect(GpuBufferSlice slice, int count) { draws++; }
+    @Override public void multiDrawIndexed(IntBuffer a, int b, int c, int d) { throw unsupported(); }
+    @Override public void multiDrawIndexed(PointerBuffer a, IntBuffer b, IntBuffer c, int d) { throw unsupported(); }
+    @Override public void drawIndexedIndirect(GpuBufferSlice slice, int count) { throw unsupported(); }
+    @Override public void multiDraw(IntBuffer a, int b, int c, int d) { throw unsupported(); }
+    @Override public void multiDraw(IntBuffer a, IntBuffer b, int c) { throw unsupported(); }
+    @Override public void drawIndirect(GpuBufferSlice slice, int count) { throw unsupported(); }
+    private static UnsupportedOperationException unsupported() { return new UnsupportedOperationException("multi/indirect draws are not supported by the WebGPU backend"); }
     @Override public void writeTimestamp(GpuQueryPool pool, int index) {}
 }

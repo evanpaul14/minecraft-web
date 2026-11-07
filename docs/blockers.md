@@ -345,3 +345,7 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 At `passReady`, bindings whose texture format contains "depth" get an `unfilterable-float` texture entry, a `non-filtering` sampler (shared nearest sampler),
 and the pipeline is re-instanced and re-set if the mask changed. Onboarding screen unchanged (no regression); not yet exercised by a real depth-sampling shader
 (needs in-world / post-effect frames). Depth-stencil formats would additionally need `aspect: 'depth-only'` views.
+
+### Iteration 28: multi/indirect draws
+`WebGpuDevice` reports all `DeviceFeatures` false (incl. multiDrawDirect*/indirect), and `FrontendRenderPass` throws or falls back before reaching the backend,
+so these paths are unreachable. The `WebGpuRenderPass` stubs now throw instead of silently counting (takes effect on the next full Java build; not rebuilt).
