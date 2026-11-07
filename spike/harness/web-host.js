@@ -206,6 +206,8 @@
       return key;
     },
 
+    nearestSampler() { return host._nearest || (host._nearest = host.gpuDevice.createSampler({ magFilter: 'nearest', minFilter: 'nearest', mipmapFilter: 'nearest' })); },
+
     texView(id, mip, n) {
       const key = id + ':' + mip + ':' + n;
       let v = host.texViews.get(key);
@@ -251,19 +253,23 @@
     pipeCreate(json) {
       const d = JSON.parse(json), dev = host.gpuDevice;
       if (host.headless || !dev) return -1;
-      const entries = [];
       // Cube textures: naga emits texture_cube for samplerCube; the layout and the bound view must say so too.
       const cube = new Set();
       for (const code of [d.vs.code, d.fs.code]) for (const m of code.matchAll(/@binding\((\d+)\)\s+var\s+\w+\s*:\s*texture_cube/g)) cube.add(+m[1]);
-      for (const u of d.uniforms) {
-        const V = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-        if (u.kind === 'ubo') entries.push({ binding: 2 * u.b, visibility: V, buffer: { type: 'uniform' } });
-        else if (u.kind === 'texel') entries.push({ binding: 2 * u.b, visibility: V, buffer: { type: 'read-only-storage' } });
-        else { entries.push({ binding: 2 * u.b, visibility: V, texture: { sampleType: 'float', viewDimension: cube.has(2 * u.b) ? 'cube' : '2d' } });
-               entries.push({ binding: 2 * u.b + 1, visibility: V, sampler: { type: 'filtering' } }); }
-      }
-      const bgl = dev.createBindGroupLayout({ label: d.name, entries });
-      const layout = dev.createPipelineLayout({ label: d.name, bindGroupLayouts: [bgl] });
+      const cubeSet = cube;
+      const layoutFor = (mask) => {
+        const entries = [];
+        for (const u of d.uniforms) {
+          const V = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+          if (u.kind === 'ubo') entries.push({ binding: 2 * u.b, visibility: V, buffer: { type: 'uniform' } });
+          else if (u.kind === 'texel') entries.push({ binding: 2 * u.b, visibility: V, buffer: { type: 'read-only-storage' } });
+          else { const dp = mask.includes(',' + u.b + ',');
+                 entries.push({ binding: 2 * u.b, visibility: V, texture: { sampleType: dp ? 'unfilterable-float' : 'float', viewDimension: cubeSet.has(2 * u.b) ? 'cube' : '2d' } });
+                 entries.push({ binding: 2 * u.b + 1, visibility: V, sampler: { type: dp ? 'non-filtering' : 'filtering' } }); }
+        }
+        const bgl = dev.createBindGroupLayout({ label: d.name, entries });
+        return { bgl, layout: dev.createPipelineLayout({ label: d.name, bindGroupLayouts: [bgl] }) };
+      };
       const entry = (code, stage) => { const m = new RegExp('@' + stage + '\\s+fn\\s+(\\w+)').exec(code); return m ? m[1] : 'main'; };
       const mk = (s, stage) => {
         const code = stage === 'vertex' ? flipVertexY(s.code, d.name) : s.code;
@@ -272,15 +278,18 @@
         return { module, entryPoint: entry(code, stage) };
       };
       const id = host.nextPipe++;
-      host.pipes.set(id, { d, bgl, layout, vs: mk(d.vs, 'vertex'), fs: mk(d.fs, 'fragment'), inst: new Map(), cube });
+      host.pipes.set(id, { d, layoutFor, layouts: new Map(), vs: mk(d.vs, 'vertex'), fs: mk(d.fs, 'fragment'), inst: new Map(), cube });
       return id;
     },
-    pipeInstance(p, depthFmt, colorFmts) {
-      const key = depthFmt + '|' + colorFmts.join(',');
+    pipeInstance(p, depthFmt, colorFmts, mask) {
+      mask = mask || ',';
+      let L = p.layouts.get(mask);
+      if (!L) { L = p.layoutFor(mask); p.layouts.set(mask, L); }
+      const key = depthFmt + '|' + colorFmts.join(',') + '|' + mask;
       let inst = p.inst.get(key);
       if (inst !== undefined) return inst;
       const d = p.d;
-      const desc = { label: d.name, layout: p.layout,
+      const desc = { label: d.name, layout: L.layout,
         vertex: { module: p.vs.module, entryPoint: p.vs.entryPoint, buffers: d.vbufs.map(vb => ({ arrayStride: vb.stride, stepMode: vb.step,
           attributes: vb.attrs.map(a => ({ shaderLocation: a.loc, offset: a.off, format: a.fmt })) })) },
         fragment: { module: p.fs.module, entryPoint: p.fs.entryPoint, targets: colorFmts.map((f, i) => {
@@ -336,7 +345,8 @@
     passSetPipeline(id) {
       const p = host.pass;
       p.pipe = host.pipes.get(id) || null;
-      p.inst = p.pipe ? host.pipeInstance(p.pipe, p.depthFmt, p.colorFmts) : null;
+      p.mask = ',';
+      p.inst = p.pipe ? host.pipeInstance(p.pipe, p.depthFmt, p.colorFmts, p.mask) : null;
       p.bgDirty = true;
       if (p.inst) p.rp.setPipeline(p.inst);
     },
@@ -352,6 +362,17 @@
       host.stats.draws++;
       if (!p || !p.inst) { host.stats.dropped++; host.warn('draw without usable pipeline', p && p.pipe && p.pipe.d.name); return false; }
       if (p.bgDirty) {
+        let mask = ',';
+        for (const u of p.pipe.d.uniforms) {
+          const bd = p.binds[u.b];
+          if (u.kind === 'tex' && bd && bd.tex !== undefined && /depth/.test(host.textures.get(bd.tex).format)) mask += u.b + ',';
+        }
+        if (mask !== p.mask) {
+          p.mask = mask;
+          p.inst = host.pipeInstance(p.pipe, p.depthFmt, p.colorFmts, mask);
+          if (!p.inst) { host.stats.dropped++; return false; }
+          p.rp.setPipeline(p.inst);
+        }
         const entries = [];
         for (const u of p.pipe.d.uniforms) {
           const bd = p.binds[u.b];
@@ -359,14 +380,14 @@
           if (u.kind === 'tex') {
             if (bd.tex === undefined) { host.warn('uniform ' + u.name + ' is not a texture'); return false; }
             entries.push({ binding: 2 * u.b, resource: p.pipe.cube.has(2 * u.b) ? host.texViewCube(bd.tex, bd.mip, bd.n) : host.texView(bd.tex, bd.mip, bd.n) });
-            entries.push({ binding: 2 * u.b + 1, resource: host.samplers.get(bd.sampler) });
+            entries.push({ binding: 2 * u.b + 1, resource: p.mask.includes(',' + u.b + ',') ? host.nearestSampler() : host.samplers.get(bd.sampler) });
           } else {
             const b = host.buffers.get(bd.buf);
             if (!b) { host.warn('uniform ' + u.name + ' has no buffer'); return false; }
             entries.push({ binding: 2 * u.b, resource: { buffer: b, offset: bd.offset, size: Math.min(Math.max(16, (bd.size + 15) & ~15), b.size - bd.offset) } });
           }
         }
-        p.bg = host.gpuDevice.createBindGroup({ layout: p.pipe.bgl, entries });
+        p.bg = host.gpuDevice.createBindGroup({ layout: p.pipe.layouts.get(p.mask).bgl, entries });
         p.bgDirty = false;
         p.rp.setBindGroup(0, p.bg);
       }

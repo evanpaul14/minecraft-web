@@ -339,3 +339,9 @@ Iterate: build, read the missing-class list in the log, shrink it. Worker-based 
 - **Debug tooling (cdp-run.cjs):** `DUMP=<label regex> [DUMP_MIP=n]` reads back rgba8 textures to `<prefix>-tex<id>-...png` (labels are mostly empty, so use `^` and delete the many 16x16 sprite dumps; the GUI atlas is the 1024x1024 one). `EVAL=<js>` evaluates an expression in the page and logs the result.
 - Still open: canvas looks stretched in the harness page layout (CSS, not checked); the other items listed under "Next".
 
+
+### Iteration 27: depth-texture sampling (host side)
+`pipeCreate` now builds the bind group layout per mask of depth-format bindings (`layoutFor`); `pipeInstance` is keyed by that mask too.
+At `passReady`, bindings whose texture format contains "depth" get an `unfilterable-float` texture entry, a `non-filtering` sampler (shared nearest sampler),
+and the pipeline is re-instanced and re-set if the mask changed. Onboarding screen unchanged (no regression); not yet exercised by a real depth-sampling shader
+(needs in-world / post-effect frames). Depth-stencil formats would additionally need `aspect: 'depth-only'` views.
