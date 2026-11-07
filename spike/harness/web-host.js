@@ -466,6 +466,9 @@
         }
       }).observe(canvas);
       window.addEventListener('focus', () => host.push({ t: 526 }));
+      // The page can already be focused before this listener exists (headless Chrome), and the game starts with the
+      // window inactive until it sees a focus event, which drops every click.
+      if (document.hasFocus()) host.push({ t: 526 });
       window.addEventListener('blur', () => {
         host.held.clear(); host.heldCodes.clear(); host.mods = 0;
         host.push({ t: 527 });
