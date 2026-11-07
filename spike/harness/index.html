@@ -5,6 +5,14 @@
 <h3>mcweb headless boot</h3>
 <canvas id="screen" style="width:100%;height:60vh;display:block;background:#000"></canvas>
 <pre id="out"></pre>
+<script>Error.stackTraceLimit = 400;
+// No network for the game (auth, Realms, telemetry): fail cross-origin XHR at once, as the node harness does, instead of
+// issuing slow synchronous requests that the browser blocks anyway.
+(() => { const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u, ...r) {
+    if (new URL(u, location.href).origin !== location.origin) throw new Error('network disabled: ' + u);
+    return open.call(this, m, u, ...r); }; })();
+</script>
 <script src="teavm-runtime.js"></script>
 <script src="web-host.js"></script>
 <script src="shaderxlat.js"></script>

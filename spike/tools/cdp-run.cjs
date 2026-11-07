@@ -1,0 +1,32 @@
+// Headless-Chrome driver over CDP (no extension needed). Usage: node tools/cdp-run.cjs [seconds=60] [out-prefix=build/cdp]
+// Needs the dev server on :8099. Writes <prefix>.log (console + exceptions) and <prefix>.png (canvas screenshot).
+const { spawn } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
+const secs = +process.argv[2] || 60, prefix = process.argv[3] || 'build/cdp', port = 9333;
+const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const proc = spawn(chrome, ['--headless=new', '--enable-unsafe-webgpu', '--use-angle=metal', '--remote-debugging-port=' + port,
+  '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'mcweb-')), '--window-size=1280,720', 'about:blank'], { stdio: 'ignore' });
+const get = (u) => new Promise((res, rej) => http.get(u, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => res(JSON.parse(d))); }).on('error', rej));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  let targets; for (let i = 0; i < 50; i++) { try { targets = await get(`http://127.0.0.1:${port}/json`); break; } catch { await sleep(200); } }
+  const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
+  await new Promise(r => ws.onopen = r);
+  let id = 0; const pending = new Map(), lines = [];
+  const send = (method, params = {}) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  ws.onmessage = ev => { const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result); pending.delete(m.id); }
+    else if (m.method === 'Runtime.consoleAPICalled') lines.push(m.params.type + ': ' + m.params.args.map(a => a.value ?? a.description ?? '').join(' '));
+    else if (m.method === 'Runtime.exceptionThrown') lines.push('EXCEPTION: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+    else if (m.method === 'Debugger.paused') lines.push('PAUSED STACK:\n' + m.params.callFrames.slice(0, 40).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber + ':' + f.location.columnNumber).join('\n'));
+    else if (m.method === 'Log.entryAdded') lines.push('log.' + m.params.entry.level + ': ' + m.params.entry.text); };
+  await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable'); await send('Debugger.enable');
+  await send('Page.navigate', { url: 'http://localhost:8099/harness/index.html' });
+  const flush = () => fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
+  for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }
+  ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
+  const shot = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]);
+  if (shot) fs.writeFileSync(prefix + '.png', Buffer.from(shot.data, 'base64')); else lines.push('NOTE: screenshot timed out (main thread busy)');
+  fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
+  console.log(lines.length, 'console lines ->', prefix + '.log');
+  proc.kill(); process.exit(0);
+})();

@@ -147,7 +147,7 @@
     bufCreate(size, label) {
       if (host.headless || !host.gpuDevice) return -1;
       const U = GPUBufferUsage;
-      const b = host.gpuDevice.createBuffer({ label: label || undefined, size: Math.max(4, (size + 3) & ~3),
+      const b = host.gpuDevice.createBuffer({ label: label || undefined, size: Math.max(16, (size + 15) & ~15),
         usage: U.VERTEX | U.INDEX | U.UNIFORM | U.STORAGE | U.COPY_DST | U.COPY_SRC | U.INDIRECT });
       const id = host.nextBuf++;
       host.buffers.set(id, b);
@@ -186,6 +186,12 @@
       }
       return v;
     },
+    texViewCube(id, mip, n) {
+      const key = id + ':' + mip + ':' + n + ':cube';
+      let v = host.texViews.get(key);
+      if (!v) { v = host.textures.get(id).createView({ dimension: 'cube', baseArrayLayer: 0, arrayLayerCount: 6, baseMipLevel: mip, mipLevelCount: n }); host.texViews.set(key, v); }
+      return v;
+    },
     // Whole-mip clear outside a render pass (color: [r,g,b,a]; depth: a number).
     texClear(id, mip, r, g, b, a, isDepth, depth) {
       const t = host.textures.get(id);
@@ -216,11 +222,14 @@
       const d = JSON.parse(json), dev = host.gpuDevice;
       if (host.headless || !dev) return -1;
       const entries = [];
+      // Cube textures: naga emits texture_cube for samplerCube; the layout and the bound view must say so too.
+      const cube = new Set();
+      for (const code of [d.vs.code, d.fs.code]) for (const m of code.matchAll(/@binding\((\d+)\)\s+var\s+\w+\s*:\s*texture_cube/g)) cube.add(+m[1]);
       for (const u of d.uniforms) {
         const V = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
         if (u.kind === 'ubo') entries.push({ binding: 2 * u.b, visibility: V, buffer: { type: 'uniform' } });
         else if (u.kind === 'texel') entries.push({ binding: 2 * u.b, visibility: V, buffer: { type: 'read-only-storage' } });
-        else { entries.push({ binding: 2 * u.b, visibility: V, texture: { sampleType: 'float' } });
+        else { entries.push({ binding: 2 * u.b, visibility: V, texture: { sampleType: 'float', viewDimension: cube.has(2 * u.b) ? 'cube' : '2d' } });
                entries.push({ binding: 2 * u.b + 1, visibility: V, sampler: { type: 'filtering' } }); }
       }
       const bgl = dev.createBindGroupLayout({ label: d.name, entries });
@@ -232,7 +241,7 @@
         return { module, entryPoint: entry(s.code, stage) };
       };
       const id = host.nextPipe++;
-      host.pipes.set(id, { d, bgl, layout, vs: mk(d.vs, 'vertex'), fs: mk(d.fs, 'fragment'), inst: new Map() });
+      host.pipes.set(id, { d, bgl, layout, vs: mk(d.vs, 'vertex'), fs: mk(d.fs, 'fragment'), inst: new Map(), cube });
       return id;
     },
     pipeInstance(p, depthFmt, colorFmts) {
@@ -317,12 +326,12 @@
           if (!bd) { host.warn('missing uniform ' + u.name + ' for ' + p.pipe.d.name); return false; }
           if (u.kind === 'tex') {
             if (bd.tex === undefined) { host.warn('uniform ' + u.name + ' is not a texture'); return false; }
-            entries.push({ binding: 2 * u.b, resource: host.texView(bd.tex, bd.mip, bd.n) });
+            entries.push({ binding: 2 * u.b, resource: p.pipe.cube.has(2 * u.b) ? host.texViewCube(bd.tex, bd.mip, bd.n) : host.texView(bd.tex, bd.mip, bd.n) });
             entries.push({ binding: 2 * u.b + 1, resource: host.samplers.get(bd.sampler) });
           } else {
             const b = host.buffers.get(bd.buf);
             if (!b) { host.warn('uniform ' + u.name + ' has no buffer'); return false; }
-            entries.push({ binding: 2 * u.b, resource: { buffer: b, offset: bd.offset, size: Math.max(4, (bd.size + 3) & ~3) } });
+            entries.push({ binding: 2 * u.b, resource: { buffer: b, offset: bd.offset, size: Math.min(Math.max(16, (bd.size + 15) & ~15), b.size - bd.offset) } });
           }
         }
         p.bg = host.gpuDevice.createBindGroup({ layout: p.pipe.bgl, entries });

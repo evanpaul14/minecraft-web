@@ -19,16 +19,24 @@ public class ScheduledThreadPoolExecutor extends ThreadPoolExecutor implements S
     public void setExecuteExistingDelayedTasksAfterShutdownPolicy(boolean value) {}
     public void setRemoveOnCancelPolicy(boolean value) {}
 
-    public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
-        Scheduled<Void> f = new Scheduled<>(Executors.callable(command, (Void) null));
-        execute(f);
+    // Tasks run inline, so a task that reschedules itself with a delay (authlib's RetryableFetch after a failed request)
+    // would recurse without bound. With no timers yet, delayed work scheduled from inside a running scheduled task is dropped.
+    private int depth;
+
+    private <V> ScheduledFuture<V> submit(Callable<V> callable, long delay) {
+        Scheduled<V> f = new Scheduled<>(callable);
+        if (depth > 0 && delay > 0) { f.cancel(false); return f; }
+        depth++;
+        try { execute(f); } finally { depth--; }
         return f;
     }
 
+    public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+        return submit(Executors.callable(command, (Void) null), delay);
+    }
+
     public <V> ScheduledFuture<V> schedule(Callable<V> callable, long delay, TimeUnit unit) {
-        Scheduled<V> f = new Scheduled<>(callable);
-        execute(f);
-        return f;
+        return submit(callable, delay);
     }
 
     public ScheduledFuture<?> scheduleAtFixedRate(Runnable command, long initialDelay, long period, TimeUnit unit) {
