@@ -361,3 +361,9 @@ The new natives are not yet exercised at runtime (no screenshot/resize path hit)
 - `optimization = BALANCED` made it slower (31.5 s vs 18 s); `NONE` kept. (`SIMPLE` does not exist: levels are NONE/BALANCED/AGGRESSIVE.) AGGRESSIVE untried (build-time/OOM risk).
 - Iteration 29's three shims were not in `webshim-classes.txt`, so they were ignored until now; added. TeaVM lacks `ByteArrayOutputStream.writeBytes`; STBImageWrite uses `write(b,0,len)`.
 - Remaining idea for startup: avoid fiber instrumentation on hot pure-compute paths, or defer DataFixer optimisation.
+
+### Iteration 31 (Phase 3 exit): title screen renders
+- A plain longer run is enough: no rebuild. At ~150 s the onboarding screen is up (startup CPU-bound, DataFixer ~18 s); clicking Continue reaches the title screen (logo, splash, Singleplayer/Multiplayer/Realms, icons, version text). 3300+ frames, 0 dropped draws, no gpu/wgsl warnings. Panorama is flat because the assets are 1x1.
+- `cdp-run.cjs` gained `CLICK="x,y;x,y"` and `CLICK_WAIT=<secs>` (CDP mouse events at page coords, then screenshot). Example: `CLICK="631,378" node tools/cdp-run.cjs 150 build/click`.
+- Open: `UnsupportedOperationException` on "Failed to get system info for Memory (heap)" (warning only).
+- Next: Phase 4 (click Singleplayer, create a world).

@@ -80,3 +80,5 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 ## Next action
 Phase 3 in progress (see `docs/blockers.md`, iterations 20-25). The onboarding screen now renders in headless Chrome via WebGPU (iteration 25), driven from the CLI with `node spike/tools/cdp-run.cjs` (dev server: `node spike/harness/serve.cjs 8099`; do not use the Claude in Chrome extension).
 Iteration 26: the two visible bugs are resolved (the panorama assets are 1x1 solid colour in this install; sprites were fixed by flipping clip-space y to GL render-target order). Next: depth-texture sampling, multi/indirect draws, `STBImageResize`/`STBImageWrite` natives, ICU data delivery, the remaining thread starvation (DataFixer init ~18 s) and the Node crash after a crash report (deep `Fiber.push` recursion). Exit for Phase 3: title screen and panorama render.
+
+Iteration 31: Phase 3 exit met. The title screen renders in headless Chrome via WebGPU and responds to clicks (`CLICK` option in `cdp-run.cjs`). Next: Phase 4, singleplayer world creation.

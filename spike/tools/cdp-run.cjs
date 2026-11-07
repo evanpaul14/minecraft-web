@@ -23,6 +23,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await send('Page.navigate', { url: 'http://localhost:8099/harness/index.html' });
   const flush = () => fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }
+  // CLICK="x,y[;x,y...]" clicks page coords (CSS px) in turn, CLICK_WAIT secs (default 20) after each, before the screenshot.
+  for (const c of (process.env.CLICK || '').split(';').filter(Boolean)) {
+    const [x, y] = c.split(',').map(Number);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(500);
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }); await sleep(100);
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    lines.push('CLICKED ' + x + ',' + y); await sleep((+process.env.CLICK_WAIT || 20) * 1000); flush();
+  }
   const shot = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]);
   if (shot) fs.writeFileSync(prefix + '.png', Buffer.from(shot.data, 'base64')); else lines.push('NOTE: screenshot timed out (main thread busy)');
   if (process.env.EVAL) {
