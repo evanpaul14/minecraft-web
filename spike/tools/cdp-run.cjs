@@ -23,9 +23,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await send('Page.navigate', { url: 'http://localhost:8099/harness/index.html' });
   const flush = () => fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }
-  ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
   const shot = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]);
   if (shot) fs.writeFileSync(prefix + '.png', Buffer.from(shot.data, 'base64')); else lines.push('NOTE: screenshot timed out (main thread busy)');
+  ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
   fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   console.log(lines.length, 'console lines ->', prefix + '.log');
   proc.kill(); process.exit(0);

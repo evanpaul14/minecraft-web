@@ -83,7 +83,9 @@
       host.gpuContext.configure({ device: host.gpuDevice, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
     },
     surfaceAcquire() { if (host.gpuContext) host.surfaceTex = host.gpuContext.getCurrentTexture(); },
+    stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0 },
     surfacePresent() {
+      if (++host.stats.frames % 120 === 1) console.log('[gpu] stats', JSON.stringify(host.stats));
       if (host.gpuContext && host.surfaceTex && !host.surfaceBlitted) {
         // Nothing was blitted this frame: clear so the canvas shows life.
         const enc = host.gpuDevice.createCommandEncoder();
@@ -138,7 +140,7 @@
         clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
       pass.setPipeline(host.blitPipe); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
       dev.queue.submit([enc.finish()]);
-      host.surfaceBlitted = true;
+      host.surfaceBlitted = true; host.stats.blits++;
     },
 
     // ---- buffers, samplers, pipelines and render passes (handle tables; Java owns the bytes) ----------------------------
@@ -298,7 +300,7 @@
     passEnd() {
       const p = host.pass;
       if (!p) return;
-      p.rp.end();
+      p.rp.end(); host.stats.passes++;
       host.gpuDevice.queue.submit([p.enc.finish()]);
       host.pass = null;
     },
@@ -318,7 +320,8 @@
     // Builds the bind group when anything changed; false if the draw cannot be issued.
     passReady() {
       const p = host.pass;
-      if (!p || !p.inst) { host.warn('draw without usable pipeline', p && p.pipe && p.pipe.d.name); return false; }
+      host.stats.draws++;
+      if (!p || !p.inst) { host.stats.dropped++; host.warn('draw without usable pipeline', p && p.pipe && p.pipe.d.name); return false; }
       if (p.bgDirty) {
         const entries = [];
         for (const u of p.pipe.d.uniforms) {
