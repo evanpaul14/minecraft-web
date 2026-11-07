@@ -11,12 +11,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   let targets; for (let i = 0; i < 50; i++) { try { targets = await get(`http://127.0.0.1:${port}/json`); break; } catch { await sleep(200); } }
   const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
   await new Promise(r => ws.onopen = r);
-  let id = 0; const pending = new Map(), lines = [];
+  let excOn = false, excCount = 0; let id = 0; const pending = new Map(), lines = [];
   const send = (method, params = {}) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
   ws.onmessage = ev => { const m = JSON.parse(ev.data);
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result); pending.delete(m.id); }
     else if (m.method === 'Runtime.consoleAPICalled') lines.push(m.params.type + ': ' + m.params.args.map(a => a.value ?? a.description ?? '').join(' '));
     else if (m.method === 'Runtime.exceptionThrown') lines.push('EXCEPTION: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+    else if (m.method === 'Debugger.paused' && m.params.reason === 'exception' && excOn) { if (excCount++ < 6) lines.push('EXC-PAUSE ' + JSON.stringify(m.params.data && (m.params.data.description || m.params.data.value) || '').slice(0, 300) + '\n' + m.params.callFrames.slice(0, 30).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber).join('\n')); ws.send(JSON.stringify({ id: ++id, method: 'Debugger.resume' })); }
     else if (m.method === 'Debugger.paused') lines.push('PAUSED STACK:\n' + m.params.callFrames.slice(0, 40).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber + ':' + f.location.columnNumber).join('\n'));
     else if (m.method === 'Log.entryAdded') lines.push('log.' + m.params.entry.level + ': ' + m.params.entry.text); };
   await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable'); await send('Debugger.enable');
@@ -27,6 +28,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // CLICK="x,y[;x,y...]" clicks page coords (CSS px) in turn, CLICK_WAIT secs (default 20) after each, before the screenshot.
   for (const c of (process.env.CLICK || '').split(';').filter(Boolean)) {
     const [x, y] = c.split(',').map(Number);
+    if (process.env.PAUSE_EXC && c === process.env.CLICK.split(';').filter(Boolean).pop()) { excOn = true; await send('Debugger.setPauseOnExceptions', { state: 'all' }); } // PAUSE_EXC=1: log stacks of exceptions thrown after the last click
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(500);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }); await sleep(100);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });

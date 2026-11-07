@@ -6,7 +6,7 @@ public final class Module {
     private Module() {}
     public boolean isNamed() { return false; }
     public String getName() { return null; }
-    public ModuleLayer getLayer() { return null; }
+    public ModuleLayer getLayer() { return ModuleLayer.EMPTY; }
     public ClassLoader getClassLoader() { return null; }
     public String toString() { return "unnamed module"; }
     public static Module unnamed() { return UNNAMED; }
