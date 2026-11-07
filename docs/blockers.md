@@ -367,3 +367,10 @@ The new natives are not yet exercised at runtime (no screenshot/resize path hit)
 - `cdp-run.cjs` gained `CLICK="x,y;x,y"` and `CLICK_WAIT=<secs>` (CDP mouse events at page coords, then screenshot). Example: `CLICK="631,378" node tools/cdp-run.cjs 150 build/click`.
 - Open: `UnsupportedOperationException` on "Failed to get system info for Memory (heap)" (warning only).
 - Next: Phase 4 (click Singleplayer, create a world).
+
+### Iteration 32 (Phase 4 start): Singleplayer hangs on "Preparing for world creation..."
+- `CLICK="631,378;631,191"` (Continue, then Singleplayer) shows `GenericMessageScreen` ("Preparing for world creation...") and it never leaves it (checked for 350 s). The main thread is healthy (render loop, ~100 fps, 0 dropped draws; the paused stack is `Minecraft.runTick -> renderFrame -> FramerateLimiter`), and the resource reload is done (`reload.done=true`). So the world-creation preparation future (WorldLoader / datapack + registry load, started by `CreateWorldScreen.openFresh`) never completes, and no exception is logged.
+- Suspect: inline executors (`ForkJoinPool`/`ThreadPoolExecutor` shims run tasks inline) plus a `join()`/`managedBlock`-style wait inside a task, or a continuation that needs an executor/tick task that is never queued. Not yet confirmed.
+- The Continue click logs `ReportedException: mouseClicked event handler` ("Error executing task on Client"); non-fatal, cause not shown (wasm stack traces are `FakeClass.fakeMethod`).
+- Tooling: `cdp-run.cjs` gained `PRE=<js>` (runs before page scripts), e.g. `PRE='globalThis.mcwebDiagnostics=1'` makes `ReloadDiagnostics` print `[diag]` (current screen, reload state) every 600 frames.
+- No JDK 25 on this machine (javap fails on class version 69), so bytecode reading needs a JDK 25 install or a decompiler. Next: install JDK 25 and read `CreateWorldScreen.openFresh`/`WorldLoader.load`, or add probe logging in a shim and rebuild (about 6 min).
