@@ -33,7 +33,7 @@ public final class org_lwjgl_stb_STBImageWrite {
             src.get(raw, y * rowLen + 1, w * comp);
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream(raw.length + 128);
-        out.writeBytes(new byte[] {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10});
+        put(out, new byte[] {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10});
         byte[] ihdr = new byte[13];
         putInt(ihdr, 0, w); putInt(ihdr, 4, h);
         ihdr[8] = 8;
@@ -64,17 +64,19 @@ public final class org_lwjgl_stb_STBImageWrite {
 
     private static void chunk(ByteArrayOutputStream out, String type, byte[] body) {
         byte[] len = new byte[4]; putInt(len, 0, body.length);
-        out.writeBytes(len);
+        put(out, len);
         byte[] t = type.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        out.writeBytes(t); out.writeBytes(body);
+        put(out, t); put(out, body);
         int crc = ~0;
         for (byte[] part : new byte[][] {t, body}) for (byte x : part) {
             crc ^= x & 255;
             for (int k = 0; k < 8; k++) crc = (crc >>> 1) ^ (0xEDB88320 & -(crc & 1));
         }
         byte[] c = new byte[4]; putInt(c, 0, ~crc);
-        out.writeBytes(c);
+        put(out, c);
     }
+
+    private static void put(ByteArrayOutputStream o, byte[] b) { o.write(b, 0, b.length); }
 
     private static void putInt(byte[] b, int o, int v) { b[o] = (byte) (v >>> 24); b[o + 1] = (byte) (v >>> 16); b[o + 2] = (byte) (v >>> 8); b[o + 3] = (byte) v; }
 }

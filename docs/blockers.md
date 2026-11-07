@@ -355,3 +355,9 @@ New shims: `org_lwjgl_stb_STBImageResize` (box filter down, bilinear up, interle
 through the callback), `org_lwjgl_system_Upcalls` (callback "addresses" are keys into a registry, so `STBIWriteCallback` constructs without native closures).
 Build OK (5m25s); run reaches the Mojang loading screen and then resource reload (sounds: "audio is not available on the web yet" -> sound system disabled).
 The new natives are not yet exercised at runtime (no screenshot/resize path hit); the loading screen is shown at the 70 s screenshot because the DataFixer init takes ~18 s.
+
+### Iteration 30: DataFixer startup is CPU-bound, not starvation; shim list fix
+- Paused stack at 10 s: main thread inside `BlockStateBase.initCache` / voxel-shape merges (real work in unoptimised, fiber-instrumented wasm), not a starved fiber. DataFixer's 18 s is the same kind of cost.
+- `optimization = BALANCED` made it slower (31.5 s vs 18 s); `NONE` kept. (`SIMPLE` does not exist: levels are NONE/BALANCED/AGGRESSIVE.) AGGRESSIVE untried (build-time/OOM risk).
+- Iteration 29's three shims were not in `webshim-classes.txt`, so they were ignored until now; added. TeaVM lacks `ByteArrayOutputStream.writeBytes`; STBImageWrite uses `write(b,0,len)`.
+- Remaining idea for startup: avoid fiber instrumentation on hot pure-compute paths, or defer DataFixer optimisation.
