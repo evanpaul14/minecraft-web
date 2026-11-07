@@ -459,8 +459,10 @@
         return sizeChanged;
       };
       measure();
+      let firstResize = true; // the game window starts at its default 854x480 until it sees a size event, which skews mouse scaling
       new ResizeObserver(() => {
-        if (measure()) {
+        if (measure() || firstResize) {
+          firstResize = false;
           host.push({ t: 518, i1: host.width, i2: host.height });
           host.push({ t: 519, i1: Math.round(host.width * host.dpr), i2: Math.round(host.height * host.dpr) });
         }

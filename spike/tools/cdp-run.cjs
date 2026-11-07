@@ -22,6 +22,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     else if (m.method === 'Log.entryAdded') lines.push('log.' + m.params.entry.level + ': ' + m.params.entry.text); };
   await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable'); await send('Debugger.enable');
   if (process.env.PRE) await send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.PRE }); // e.g. PRE='globalThis.mcwebDiagnostics=1'
+  if (process.env.VP) { const [w, h] = process.env.VP.split(',').map(Number); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); } // VP=1280,720 pins the viewport (canvas is 60vh)
   await send('Page.navigate', { url: 'http://localhost:8099/harness/index.html' });
   const flush = () => fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }

@@ -36,6 +36,12 @@ public final class ReloadDiagnostics {
             System.out.println("[diag] frame " + frames + " millis=" + net.minecraft.util.Util.getMillis() + " nanos=" + System.nanoTime()
                 + " overlay=" + (mc == null || mc.gui == null || mc.gui.overlay() == null ? "null" : mc.gui.overlay().getClass().getName())
                 + " screen=" + (screen == null ? "null" : screen.getClass().getName())
+                + " active=" + (mc != null && mc.isWindowActive())
+                + " win=" + (mc == null ? "?" : mc.getWindow().getWidth() + "x" + mc.getWindow().getHeight()
+                    + " screen=" + mc.getWindow().getScreenWidth() + "x" + mc.getWindow().getScreenHeight()
+                    + " gui=" + mc.getWindow().getGuiScaledWidth() + "x" + mc.getWindow().getGuiScaledHeight()
+                    + " mouse=" + mc.mouseHandler.xpos() + "," + mc.mouseHandler.ypos()
+                    + " scaled=" + mc.mouseHandler.getScaledXPos(mc.getWindow()) + "," + mc.mouseHandler.getScaledYPos(mc.getWindow()))
                 + (instance == null ? " reload=none" : " reload.done=" + instance.isDone() + " progress=" + instance.getActualProgress()));
         }
         if (frames % 300 != 0 || NAMES.isEmpty()) return;
