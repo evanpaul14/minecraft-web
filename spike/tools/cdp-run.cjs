@@ -3,6 +3,7 @@
 const { spawn } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const secs = +process.argv[2] || 60, prefix = process.argv[3] || 'build/cdp', port = 9333;
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+try { require('child_process').execSync('pkill -f remote-debugging-port=9333'); } catch {} // a stale Chrome on the port would silently host the run
 const proc = spawn(chrome, ['--headless=new', '--enable-unsafe-webgpu', '--use-angle=metal', '--remote-debugging-port=' + port,
   '--user-data-dir=' + fs.mkdtempSync(path.join(os.tmpdir(), 'mcweb-')), '--window-size=1280,720', 'about:blank'], { stdio: 'ignore' });
 const get = (u) => new Promise((res, rej) => http.get(u, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => res(JSON.parse(d))); }).on('error', rej));
@@ -49,5 +50,5 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
   fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   console.log(lines.length, 'console lines ->', prefix + '.log');
-  proc.kill(); process.exit(0);
+  proc.kill(); try { require('child_process').execSync('pkill -f remote-debugging-port=9333'); } catch {} process.exit(0);
 })();
