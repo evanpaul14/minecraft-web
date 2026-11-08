@@ -21,9 +21,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
   await new Promise(r => ws.onopen = r);
   let sampling = false, excOn = false, excCount = 0; let id = 0; const pending = new Map(), lines = [];
-  const send = (method, params = {}) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const send = (method, params = {}, sessionId) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params })); });
+  let workerSession = null;
   ws.onmessage = ev => { const m = JSON.parse(ev.data);
-    if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result); pending.delete(m.id); }
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result || (m.error && { error: m.error })); pending.delete(m.id); }
+    else if (m.method === 'Target.attachedToTarget') { if (m.params.targetInfo.type === 'worker' && !workerSession) { workerSession = m.params.sessionId; lines.push('WORKER attached ' + m.params.targetInfo.url); }
+      if (m.params.waitingForDebugger) ws.send(JSON.stringify({ id: ++id, method: 'Runtime.runIfWaitingForDebugger', sessionId: m.params.sessionId })); }
+    else if (m.sessionId) {} // other events from the worker session (its console is forwarded through the page anyway)
     else if (m.method === 'Runtime.consoleAPICalled') lines.push(m.params.type + ': ' + m.params.args.map(a => a.value ?? a.description ?? '').join(' '));
     else if (m.method === 'Runtime.exceptionThrown') lines.push('EXCEPTION: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
     else if (m.method === 'Debugger.paused' && m.params.reason === 'exception' && excOn) { const top = (m.params.callFrames[0] || {}).functionName || ''; if (process.env.EXC_ALL || !/readAttributes|SystemReport|oshi|Narrator|XMLHttpRequest|rethrowJs|throwException|Request::|RealmsClient|XHRURL/.test(top + (m.params.callFrames[1] || {}).functionName) && excCount++ < (+process.env.EXC_MAX || 6)) lines.push('EXC-PAUSE ' + JSON.stringify(m.params.data && (m.params.data.description || m.params.data.value) || '').slice(0, 300) + '\n' + m.params.callFrames.slice(0, +process.env.EXC_DEPTH || 30).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber).join('\n')); ws.send(JSON.stringify({ id: ++id, method: 'Debugger.resume' })); }
@@ -31,6 +35,33 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     else if (m.method === 'Debugger.paused') lines.push('PAUSED STACK:\n' + m.params.callFrames.slice(0, 40).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber + ':' + f.location.columnNumber).join('\n'));
     else if (m.method === 'Log.entryAdded') lines.push('log.' + m.params.entry.level + ': ' + m.params.entry.text); };
   await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable'); await send('Debugger.enable');
+  // WPROF="re0;re1;...": CPU-profile the server worker from the first log line matching re0 to the one matching re1, then re1..re2, and so on.
+  // Each segment writes <prefix>-wprof<i>.txt (top functions by self and total time) and <prefix>-wprof<i>.cpuprofile (open in DevTools).
+  const wprof = (process.env.WPROF || '').split(';').filter(Boolean);
+  if (wprof.length) await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  const summarize = (p, label) => {
+    const byId = new Map(p.nodes.map(n => [n.id, n])), self = new Map(), total = new Map(), dt = new Map();
+    const name = n => (n.callFrame.functionName || '(anon)').replace(/^\$/, '');
+    for (let i = 0; i < p.samples.length; i++) dt.set(p.samples[i], (dt.get(p.samples[i]) || 0) + (p.timeDeltas[i + 1] ?? 0));
+    const walk = (n, onPath) => { const nm = name(n), t = dt.get(n.id) || 0; self.set(nm, (self.get(nm) || 0) + t);
+      const added = !onPath.has(nm); if (added) onPath.add(nm);
+      let sub = t; for (const c of n.children || []) sub += walk(byId.get(c), onPath);
+      if (added) { onPath.delete(nm); total.set(nm, (total.get(nm) || 0) + sub); } return sub; };
+    const all = walk(byId.get(p.nodes[0].id), new Set());
+    const fmt = m => [...m].sort((a, b) => b[1] - a[1]).slice(0, 120).map(([k, v]) => (v / 1000).toFixed(0).padStart(8) + ' ms ' + (100 * v / all).toFixed(1).padStart(5) + '%  ' + k).join('\n');
+    return `${label}\ntotal ${(all / 1000).toFixed(0)} ms\n\n== self ==\n${fmt(self)}\n\n== total (inclusive) ==\n${fmt(total)}\n`;
+  };
+  if (wprof.length) (async () => {
+    for (let i = 0; i < wprof.length; i++) {
+      const rx = new RegExp(wprof[i]); while (!lines.some(l => rx.test(l))) await sleep(500);
+      if (i > 0) { const r = await send('Profiler.stop', {}, workerSession); if (r && r.profile) {
+        fs.writeFileSync(`${prefix}-wprof${i}.cpuprofile`, JSON.stringify(r.profile)); fs.writeFileSync(`${prefix}-wprof${i}.txt`, summarize(r.profile, wprof[i - 1] + ' -> ' + wprof[i]));
+        lines.push(`WPROF segment ${i} written (${wprof[i - 1]} -> ${wprof[i]})`); } else lines.push('WPROF stop failed ' + JSON.stringify(r)); }
+      if (i < wprof.length - 1) { if (!workerSession) { lines.push('WPROF: no worker attached'); return; }
+        await send('Profiler.enable', {}, workerSession); await send('Profiler.setSamplingInterval', { interval: 2000 }, workerSession);
+        const r = await send('Profiler.start', {}, workerSession); lines.push('WPROF segment ' + (i + 1) + ' started at ' + wprof[i] + (r && r.error ? ' ERROR ' + JSON.stringify(r.error) : '')); }
+    }
+  })();
   if (process.env.WAIT_FOR && !/mcwebDiagnostics/.test(process.env.PRE || '')) process.env.PRE = (process.env.PRE || '') + ';globalThis.mcwebDiagnostics=1';
   if (process.env.PRE) await send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.PRE }); // e.g. PRE='globalThis.mcwebDiagnostics=1'
   if (process.env.VP) { const [w, h] = process.env.VP.split(',').map(Number); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); } // VP=1280,720 pins the viewport (canvas is 60vh)
@@ -41,7 +72,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // `secs`, and the wait after click i ends as soon as a console line matching re_i appears (CLICK_WAIT / secs stay the timeouts).
   // The screen name comes from the [diag] lines, so WAIT_FOR switches diagnostics on. Example: WAIT_FOR="TitleScreen;CreateWorldScreen;Preparing spawn area".
   const waitFor = (process.env.WAIT_FOR || '').split(';').filter(Boolean);
-  const waitLog = async (re, timeoutSecs, from) => { const rx = new RegExp(re); for (let t = 0; t < timeoutSecs; t += 2) { if (lines.slice(from).some(l => rx.test(l))) return true; await sleep(2000); if (t % 20 === 0) flush(); } return false; }; // flushes every 20 s so long waits can be followed in <prefix>.log
+  const waitLog = async (re, timeoutSecs, from) => { const rx = new RegExp(re); for (let t = 0; t < timeoutSecs; t += 2) { if (lines.slice(from).some(l => !l.startsWith('POST ') && rx.test(l))) return true; /* never match the tool's own step echo */ await sleep(2000); if (t % 20 === 0) flush(); } return false; }; // flushes every 20 s so long waits can be followed in <prefix>.log
   if (waitFor.length) { if (!await waitLog(process.env.BOOT_FOR || 'AccessibilityOnboardingScreen', secs, 0)) lines.push('WAIT timeout: boot'); await sleep(2000); flush(); }
   else for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }
   // CLICK="x,y[;x,y...]" clicks page coords (CSS px) in turn, CLICK_WAIT secs (default 20) after each, before the screenshot.
@@ -70,6 +101,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   }
   if (waitFor.length > clickIdx) { const re = waitFor[clickIdx]; if (!await waitLog(re, +process.env.FINAL_WAIT || +process.env.CLICK_WAIT || 20, 0)) lines.push('WAIT timeout: ' + re); } // extra entry: wait for the end state (searches the whole log)
   if (waitFor.length > clickIdx) { const end = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]); if (end) fs.writeFileSync(prefix + '-end.png', Buffer.from(end.data, 'base64')); } // end-state screenshot
+  // POST="key=Escape;wait=re;sleep=5;..." steps after the end state: key presses (CDP key events), waits for a log line (up to
+  // CLICK_WAIT secs, searching only lines logged after the step starts) and plain sleeps. Each step is logged as 'POST ...'.
+  // A wait also sees lines logged since the previous step started (a reply to a key press can arrive before the wait begins).
+  const keyCodes = { Escape: 27, Enter: 13, Tab: 9, Space: 32 };
+  let prevFrom = lines.length;
+  for (const step of (process.env.POST || '').split(';').filter(Boolean)) {
+    const [k, v] = [step.slice(0, step.indexOf('=')), step.slice(step.indexOf('=') + 1)];
+    const stepFrom = lines.length;
+    lines.push('POST ' + step);
+    if (k === 'wait') { if (!await waitLog(v, +process.env.CLICK_WAIT || 20, prevFrom)) lines.push('WAIT timeout: ' + v); flush(); prevFrom = lines.length; continue; }
+    prevFrom = stepFrom;
+    if (k === 'key') { const code = keyCodes[v] || v.toUpperCase().charCodeAt(0);
+      for (const type of ['keyDown', 'keyUp']) { await send('Input.dispatchKeyEvent', { type, key: v, code: v.length === 1 ? 'Key' + v.toUpperCase() : v, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }); await sleep(80); } }
+    else if (k === 'sleep') await sleep(+v * 1000);
+    flush();
+  }
   if (+process.env.SAMPLE) { sampling = true; for (let i = 0; i < +process.env.SAMPLE; i++) { await send('Debugger.pause'); await sleep(700 + (i * 137) % 500); } sampling = false; await sleep(500); } // SAMPLE=n: n stack samples at varying intervals ('SAMPLE' lines), to see which fibers are running
   ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
   fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');

@@ -54,6 +54,7 @@ public final class ServerWorker {
         Services services = Services.create(MinecraftServicesDiscoveryService.create(Proxy.NO_PROXY, false), new File("/game"));
 
         MinecraftServer server = null;
+        int serverGen = -1;
         while (true) {
             WebNet.Msg m = WebNet.pollControl();
             if (m == null) {
@@ -64,7 +65,9 @@ public final class ServerWorker {
             if ("file".equals(m.getT())) { writeFile(m.getP(), m.getB().copyToJavaArray()); continue; }
             JsonObject ctl = JsonParser.parseString(m.getJ()).getAsJsonObject();
             String type = ctl.get("type").getAsString();
-            if ("stop".equals(type)) {
+            if ("pause".equals(type)) {
+                if (server instanceof WorkerServer ws && ctl.get("gen").getAsInt() == serverGen) ws.setClientPaused(ctl.get("paused").getAsBoolean());
+            } else if ("stop".equals(type)) {
                 if (server != null) server.halt(false);
             } else if ("start".equals(type)) {
                 if (server != null) {
@@ -72,6 +75,7 @@ public final class ServerWorker {
                     while (!server.isShutdown()) Thread.sleep(20);
                 }
                 try {
+                    serverGen = ctl.get("gen").getAsInt();
                     server = start(ctl, services);
                 } catch (Throwable t) {
                     System.out.println("[worker] failed to start the world: " + t);

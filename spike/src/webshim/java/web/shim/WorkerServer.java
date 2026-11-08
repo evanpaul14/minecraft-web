@@ -9,6 +9,8 @@ import net.minecraft.SystemReport;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.Services;
 import net.minecraft.server.WorldStem;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.stats.Stats;
 import net.minecraft.server.level.progress.LevelLoadListener;
 import net.minecraft.server.notifications.NotificationManager;
 import net.minecraft.server.packs.repository.PackRepository;
@@ -55,7 +57,36 @@ public final class WorkerServer extends MinecraftServer {
         return true;
     }
 
-    @Override protected void tickServer(BooleanSupplier haveTime) { super.tickServer(haveTime); }
+    /** Set from the page (pause screen open); see ServerLink.syncPause. */
+    private volatile boolean clientPaused;
+    private boolean paused;
+
+    void setClientPaused(boolean clientPaused) { this.clientPaused = clientPaused; }
+
+    @Override public boolean isPaused() { return paused; }
+
+    /** As IntegratedServer.tickServer: pause while the client is paused or nobody is in the world, saving once on entering pause. */
+    @Override
+    protected void tickServer(BooleanSupplier haveTime) {
+        boolean wasPaused = paused;
+        paused = clientPaused || getPlayerList().getPlayers().isEmpty();
+        if (!wasPaused && paused) {
+            System.out.println("[worker] Saving and pausing game...");
+            saveEverything(false, false, false);
+        }
+        if (paused) {
+            tickConnection();
+            for (ServerPlayer player : getPlayerList().getPlayers()) player.awardStat(Stats.TOTAL_WORLD_TIME);
+            return;
+        }
+        if (wasPaused) {
+            System.out.println("[worker] resuming");
+            forceGameTimeSynchronization();
+        }
+        // The player is in: deferred background work (stronghold rings) may now use spare CPU.
+        java.util.concurrent.WebBackgroundExecutor.release();
+        super.tickServer(haveTime);
+    }
 
     @Override public LevelBasedPermissionSet operatorUserPermissions() { return LevelBasedPermissionSet.GAMEMASTER; }
     @Override public PermissionSet getFunctionCompilationPermissions() { return LevelBasedPermissionSet.GAMEMASTER; }

@@ -30,6 +30,25 @@ public final class ServerLink {
     private ServerLink() {}
 
     private static int generation;
+    private static boolean sentPause;
+
+    /** True while the client plays a world served by the worker. */
+    static boolean inWorkerWorld(Minecraft mc) {
+        net.minecraft.client.multiplayer.ClientPacketListener listener = mc.getConnection();
+        return listener != null && listener.getConnection() instanceof WorkerConnection;
+    }
+
+    /** Tells the worker when the client enters or leaves a pausing screen; its server then pauses as IntegratedServer does. */
+    static void syncPause(Minecraft mc, boolean inWorkerWorld) {
+        boolean pause = inWorkerWorld && mc.gui.isPausing();
+        if (pause == sentPause) return;
+        sentPause = pause;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "pause");
+        msg.addProperty("gen", generation);
+        msg.addProperty("paused", pause);
+        WebNet.sendControl(msg.toString());
+    }
 
     static void openWorld(Minecraft mc, LevelStorageSource.LevelStorageAccess access, WorldStem worldStem,
                           Optional<GameRules> gameRules, boolean newWorld) {

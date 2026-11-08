@@ -154,7 +154,25 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
 
     // ---- reading ----
 
+    /**
+     * Waits for a result that WebBackgroundExecutor may still produce (non-main threads only: the main thread is the page's
+     * render loop). Any other incomplete future still throws, as nothing could ever complete it while this fiber waits.
+     */
+    private void awaitBackground() {
+        if (done || !WebBackgroundExecutor.busy() || "main".equals(Thread.currentThread().getName())) return;
+        WebBackgroundExecutor.waiters++;
+        System.out.println("[bg] " + Thread.currentThread().getName() + " waits for a background result");
+        try {
+            while (!done && WebBackgroundExecutor.busy()) Thread.sleep(1);
+        } catch (InterruptedException e) {
+            // cooperative runtime: not interrupted
+        } finally {
+            WebBackgroundExecutor.waiters--;
+        }
+    }
+
     public T get() throws InterruptedException, ExecutionException {
+        awaitBackground();
         if (!done) throw new IllegalStateException("CompletableFuture.get() would block forever on a single-thread runtime");
         if (error != null) {
             if (error instanceof CancellationException) throw (CancellationException) error;
@@ -169,6 +187,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     }
 
     public T join() {
+        awaitBackground();
         if (!done) throw new IllegalStateException("CompletableFuture.join() would block forever on a single-thread runtime");
         if (error != null) {
             if (error instanceof CancellationException) throw (CancellationException) error;

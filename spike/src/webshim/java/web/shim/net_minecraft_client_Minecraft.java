@@ -24,4 +24,17 @@ public final class net_minecraft_client_Minecraft {
         if (!WebNet.available()) throw new IllegalStateException("no server worker (mcwebNet) on this page");
         ServerLink.openWorld(self, access, worldStem, gameRules, newWorld);
     }
+
+    /**
+     * A world in the server worker counts as a singleplayer server, so {@code runTick} pauses the client on pause screens and
+     * {@code pauseGame} opens the pausing menu. Both read {@code singleplayerServer.isPublished()} next, which is null-safe (see
+     * {@link net_minecraft_client_server_IntegratedServer}); no other caller dereferences {@code singleplayerServer}. runTick calls
+     * this once per frame, which is where the pause state is passed on to the worker.
+     */
+    public static boolean override_hasSingleplayerServer(Minecraft self) {
+        if (self.getSingleplayerServer() != null) return true;
+        boolean worker = ServerLink.inWorkerWorld(self);
+        ServerLink.syncPause(self, worker);
+        return worker;
+    }
 }
