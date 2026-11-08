@@ -405,6 +405,9 @@ final class RedirectTransformer implements ClassHolderTransformer {
     private static void castResult(InvokeInstruction inv, Program program, ValueType original) {
         if (inv.getReceiver() == null || !(original instanceof ValueType.Object)
             || ((ValueType.Object) original).getClassName().equals("java.lang.Object")) return;
+        // TeaVM's ConcurrentHashMap has no KeySetView; the shim returns a plain Set, which can never pass this cast
+        // (netty's ChannelInitializer calls newKeySet(), and the cast threw ClassCastException at world creation).
+        if (((ValueType.Object) original).getClassName().endsWith("$KeySetView")) return;
         ValueType actual = inv.getMethod().getReturnType();
         if (actual.equals(original)) return;
         Variable tmp = program.createVariable();

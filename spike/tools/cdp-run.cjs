@@ -31,19 +31,30 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     else if (m.method === 'Debugger.paused') lines.push('PAUSED STACK:\n' + m.params.callFrames.slice(0, 40).map(f => '  ' + f.functionName + ' ' + (f.url||'').split('/').pop() + ':' + f.location.lineNumber + ':' + f.location.columnNumber).join('\n'));
     else if (m.method === 'Log.entryAdded') lines.push('log.' + m.params.entry.level + ': ' + m.params.entry.text); };
   await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable'); await send('Debugger.enable');
+  if (process.env.WAIT_FOR && !/mcwebDiagnostics/.test(process.env.PRE || '')) process.env.PRE = (process.env.PRE || '') + ';globalThis.mcwebDiagnostics=1';
   if (process.env.PRE) await send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.PRE }); // e.g. PRE='globalThis.mcwebDiagnostics=1'
   if (process.env.VP) { const [w, h] = process.env.VP.split(',').map(Number); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); } // VP=1280,720 pins the viewport (canvas is 60vh)
   await send('Page.navigate', { url: 'http://localhost:8099/harness/index.html' });
   const flush = () => fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
-  for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }
+  // WAIT_FOR="re1;re2;..." makes the waits event-driven: boot ends when the log shows BOOT_FOR (default the onboarding screen) instead of after
+  // `secs`, and the wait after click i ends as soon as a console line matching re_i appears (CLICK_WAIT / secs stay the timeouts).
+  // The screen name comes from the [diag] lines, so WAIT_FOR switches diagnostics on. Example: WAIT_FOR="TitleScreen;CreateWorldScreen;Preparing spawn area".
+  const waitFor = (process.env.WAIT_FOR || '').split(';').filter(Boolean);
+  const waitLog = async (re, timeoutSecs, from) => { const rx = new RegExp(re); for (let t = 0; t < timeoutSecs; t += 2) { if (lines.slice(from).some(l => rx.test(l))) return true; await sleep(2000); } return false; };
+  if (waitFor.length) { if (!await waitLog(process.env.BOOT_FOR || 'AccessibilityOnboardingScreen', secs, 0)) lines.push('WAIT timeout: boot'); await sleep(2000); flush(); }
+  else for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }
   // CLICK="x,y[;x,y...]" clicks page coords (CSS px) in turn, CLICK_WAIT secs (default 20) after each, before the screenshot.
+  let clickIdx = 0;
   for (const c of (process.env.CLICK || '').split(';').filter(Boolean)) {
     const [x, y] = c.split(',').map(Number);
-    if (process.env.PAUSE_EXC && c === process.env.CLICK.split(';').filter(Boolean).pop()) { excOn = true; await send('Debugger.setPauseOnExceptions', { state: 'all' }); } // PAUSE_EXC=1: log stacks of exceptions thrown after the last click
+    if (process.env.PAUSE_EXC && process.env.PAUSE_EXC !== 'late' && c === process.env.CLICK.split(';').filter(Boolean).pop()) { excOn = true; await send('Debugger.setPauseOnExceptions', { state: 'all' }); } // PAUSE_EXC=1: log stacks of exceptions thrown after the last click
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(500);
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }); await sleep(100);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-    lines.push('CLICKED ' + x + ',' + y); await sleep((+process.env.CLICK_WAIT || 20) * 1000); flush();
+    lines.push('CLICKED ' + x + ',' + y); const from = lines.length, ci = clickIdx++, to = +process.env.CLICK_WAIT || 20;
+    if (waitFor[ci]) { if (!await waitLog(waitFor[ci], to, from)) lines.push('WAIT timeout: ' + waitFor[ci]); } else await sleep(to * 1000);
+    if (process.env.PAUSE_EXC === 'late' && c === process.env.CLICK.split(';').filter(Boolean).pop()) { excOn = true; await send('Debugger.setPauseOnExceptions', { state: 'all' }); } // PAUSE_EXC=late: start pausing only after the last click's wait (WAIT_FOR) ended
+    flush();
   }
   const shot = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]);
   if (shot) fs.writeFileSync(prefix + '.png', Buffer.from(shot.data, 'base64')); else lines.push('NOTE: screenshot timed out (main thread busy)');
@@ -56,6 +67,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     for (const t of (r && r.result && r.result.value) || []) { const f = `${prefix}-tex${t.id}-${t.label.replace(/\W+/g, '_')}-${t.w}x${t.h}.png`; fs.writeFileSync(f, Buffer.from(t.png.split(',')[1], 'base64')); lines.push('DUMPED ' + f); }
     if (!r) lines.push('NOTE: texture dump timed out');
   }
+  if (waitFor.length > clickIdx) { const re = waitFor[clickIdx]; if (!await waitLog(re, +process.env.FINAL_WAIT || +process.env.CLICK_WAIT || 20, 0)) lines.push('WAIT timeout: ' + re); } // extra entry: wait for the end state (searches the whole log)
   if (+process.env.SAMPLE) { sampling = true; for (let i = 0; i < +process.env.SAMPLE; i++) { await send('Debugger.pause'); await sleep(700 + (i * 137) % 500); } sampling = false; await sleep(500); } // SAMPLE=n: n stack samples at varying intervals ('SAMPLE' lines), to see which fibers are running
   ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
   fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');

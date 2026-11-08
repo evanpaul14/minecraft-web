@@ -59,6 +59,7 @@ final class WebGpuRenderPass implements RenderPassBackend {
 
     @Override public void setVertexBuffer(int slot, GpuBufferSlice slice) {
         if (!live) return;
+        if (slice == null) return; // CloudRenderer binds no vertex buffer (its geometry is generated in the shader)
         int id = ((WebGpuBuffer) slice.buffer()).sync();
         if (id >= 0) WebHost.passSetVertex(slot, id, (int) slice.offset(), (int) slice.length());
     }

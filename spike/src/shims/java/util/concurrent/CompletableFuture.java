@@ -53,6 +53,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
 
     private static void exec(Executor ex, Runnable r) {
         if (ex == null) r.run(); else ex.execute(r);
+        WebYield.maybe();
     }
 
     // ---- static factories ----

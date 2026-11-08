@@ -18,6 +18,7 @@ class InlineExecutorService extends AbstractExecutorService {
         } catch (Throwable t) {
             System.err.println("Uncaught exception in executor task: " + t);
         }
+        WebYield.maybe();
     }
 
     public void shutdown() { shutdown = true; }

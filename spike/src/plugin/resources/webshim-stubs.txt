@@ -11,6 +11,8 @@ throw io.netty.util.internal.CleanerJava9
 throw io.netty.util.internal.CleanerJava9$1
 throw io.netty.util.internal.CleanerJava6
 empty io.netty.util.internal.PlatformDependent0.<clinit>
+# PlatformDependent's own initializer probes Unsafe, direct memory and cleaners (all unavailable); skip it so every flag stays at its 'unavailable' default (see web.shim.io_netty_util_internal_PlatformDependent)
+empty io.netty.util.internal.PlatformDependent.<clinit>
 
 # --- Networking: replaced by a WebSocket transport in Phase 6 ---
 throw net.minecraft.network.Connection.connect
@@ -24,7 +26,23 @@ throw com.mojang.realmsclient.client.worldupload.RealmsUploadWorldPacker.addFile
 throw net.minecraft.server.commands.BanIpCommands.banIpOrName
 
 # --- Crypto used only for online login (Phase 6) ---
-throw net.minecraft.util.Crypt
+# Crypt's static initializer must run (GameProtocols' codecs reference it while the play protocol is built), so only its methods throw
+throw net.minecraft.util.Crypt.byteToPrivateKey
+throw net.minecraft.util.Crypt.byteToPublicKey
+throw net.minecraft.util.Crypt.cipherData
+throw net.minecraft.util.Crypt.decryptByteToSecretKey
+throw net.minecraft.util.Crypt.decryptUsingKey
+throw net.minecraft.util.Crypt.digestData
+throw net.minecraft.util.Crypt.encryptUsingKey
+throw net.minecraft.util.Crypt.generateKeyPair
+throw net.minecraft.util.Crypt.generateSecretKey
+throw net.minecraft.util.Crypt.getCipher
+throw net.minecraft.util.Crypt.pemRsaPrivateKeyToString
+throw net.minecraft.util.Crypt.rsaPublicKeyToString
+throw net.minecraft.util.Crypt.rsaStringToKey
+throw net.minecraft.util.Crypt.setupCipher
+throw net.minecraft.util.Crypt.stringToPemRsaPrivateKey
+throw net.minecraft.util.Crypt.stringToRsaPublicKey
 throw net.minecraft.server.network.ServerLoginPacketListenerImpl.handleKey
 
 # --- Host introspection / filesystem watching / diagnostics ---
