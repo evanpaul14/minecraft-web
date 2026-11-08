@@ -950,6 +950,9 @@
     return teavm;
   }
   async function compileModule(src, isNodeJs) {
+    if (src instanceof WebAssembly.Module) { // mcweb: the page compiles once and hands the module to the server worker
+      return src;
+    }
     if (typeof src !== "string") {
       return await WebAssembly.compile(src, { builtins: ["js-string"] });
     }

@@ -41,7 +41,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // `secs`, and the wait after click i ends as soon as a console line matching re_i appears (CLICK_WAIT / secs stay the timeouts).
   // The screen name comes from the [diag] lines, so WAIT_FOR switches diagnostics on. Example: WAIT_FOR="TitleScreen;CreateWorldScreen;Preparing spawn area".
   const waitFor = (process.env.WAIT_FOR || '').split(';').filter(Boolean);
-  const waitLog = async (re, timeoutSecs, from) => { const rx = new RegExp(re); for (let t = 0; t < timeoutSecs; t += 2) { if (lines.slice(from).some(l => rx.test(l))) return true; await sleep(2000); } return false; };
+  const waitLog = async (re, timeoutSecs, from) => { const rx = new RegExp(re); for (let t = 0; t < timeoutSecs; t += 2) { if (lines.slice(from).some(l => rx.test(l))) return true; await sleep(2000); if (t % 20 === 0) flush(); } return false; }; // flushes every 20 s so long waits can be followed in <prefix>.log
   if (waitFor.length) { if (!await waitLog(process.env.BOOT_FOR || 'AccessibilityOnboardingScreen', secs, 0)) lines.push('WAIT timeout: boot'); await sleep(2000); flush(); }
   else for (let t = 0; t < secs; t += 5) { await sleep(5000); flush(); }
   // CLICK="x,y[;x,y...]" clicks page coords (CSS px) in turn, CLICK_WAIT secs (default 20) after each, before the screenshot.
@@ -69,6 +69,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (!r) lines.push('NOTE: texture dump timed out');
   }
   if (waitFor.length > clickIdx) { const re = waitFor[clickIdx]; if (!await waitLog(re, +process.env.FINAL_WAIT || +process.env.CLICK_WAIT || 20, 0)) lines.push('WAIT timeout: ' + re); } // extra entry: wait for the end state (searches the whole log)
+  if (waitFor.length > clickIdx) { const end = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]); if (end) fs.writeFileSync(prefix + '-end.png', Buffer.from(end.data, 'base64')); } // end-state screenshot
   if (+process.env.SAMPLE) { sampling = true; for (let i = 0; i < +process.env.SAMPLE; i++) { await send('Debugger.pause'); await sleep(700 + (i * 137) % 500); } sampling = false; await sleep(500); } // SAMPLE=n: n stack samples at varying intervals ('SAMPLE' lines), to see which fibers are running
   ws.send(JSON.stringify({ id: ++id, method: 'Debugger.pause' })); await sleep(3000);
   fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');

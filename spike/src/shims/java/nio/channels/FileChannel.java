@@ -20,6 +20,11 @@ public abstract class FileChannel implements AutoCloseable {
         return MemoryFileChannel.open(path.toAbsolutePath().normalize().toString(), options);
     }
 
+    /** Web-only: absolute paths of channel-backed files under a prefix (world transfer to the server worker). */
+    public static java.util.List<String> webMemoryFiles(String prefix) { return MemoryFileChannel.keys(prefix); }
+    public static byte[] webReadMemoryFile(String key) { return MemoryFileChannel.read(key); }
+    public static void webWriteMemoryFile(String key, byte[] bytes) { MemoryFileChannel.write(key, bytes); }
+
     public abstract int read(ByteBuffer dst) throws IOException;
     public abstract int write(ByteBuffer src) throws IOException;
     public abstract long position() throws IOException;

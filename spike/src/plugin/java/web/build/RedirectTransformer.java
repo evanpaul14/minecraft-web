@@ -307,11 +307,13 @@ final class RedirectTransformer implements ClassHolderTransformer {
             for (int b = 0; b < program.basicBlockCount(); b++) {
                 BasicBlock block = program.basicBlockAt(b);
                 if (block == null) continue;
+                List<InvokeInstruction> fieldOps = new ArrayList<>();
                 for (Instruction insn : block) {
                     if (!(insn instanceof InvokeInstruction)) continue;
                     InvokeInstruction inv = (InvokeInstruction) insn;
                     MethodReference ref = inv.getMethod();
                     if (!ref.getClassName().startsWith(ACCESS_PACKAGE)) continue;
+                    if (ref.getName().startsWith("field_get_") || ref.getName().startsWith("field_set_")) { fieldOps.add(inv); continue; }
                     String owner = ref.getClassName().substring(ACCESS_PACKAGE.length()).replace('_', '.');
                     ValueType[] params = ref.getParameterTypes();
                     if (ref.getName().startsWith("static_")) {
@@ -332,15 +334,51 @@ final class RedirectTransformer implements ClassHolderTransformer {
                     inv.setInstance(self);
                     inv.setArguments(args.toArray(new Variable[0]));
                 }
+                for (InvokeInstruction inv : fieldOps) rewriteFieldAccess(inv, context);
             }
         }
+    }
+
+    /**
+     * {@code field_get_foo(Owner self)} becomes the field read {@code self.foo}; {@code field_set_foo(Owner self, T v)} becomes
+     * {@code self.foo = v}. The field's declared type is taken from the owner class, so the stub's types only need to be compatible.
+     */
+    private void rewriteFieldAccess(InvokeInstruction inv, ClassHolderTransformerContext context) {
+        MethodReference ref = inv.getMethod();
+        String owner = ref.getClassName().substring(ACCESS_PACKAGE.length()).replace('_', '.');
+        boolean get = ref.getName().startsWith("field_get_");
+        String name = ref.getName().substring("field_get_".length());
+        org.teavm.model.ClassReader ownerClass = context.getHierarchy().getClassSource().get(owner);
+        org.teavm.model.FieldReader field = ownerClass == null ? null : ownerClass.getField(name);
+        if (field == null) throw new IllegalStateException("access bridge: no field " + owner + "." + name);
+        org.teavm.model.FieldReference fref = field.getReference();
+        Instruction replacement;
+        if (get) {
+            org.teavm.model.instructions.GetFieldInstruction g = new org.teavm.model.instructions.GetFieldInstruction();
+            g.setInstance(inv.getArguments().get(0));
+            g.setField(fref);
+            g.setFieldType(field.getType());
+            g.setReceiver(inv.getReceiver());
+            replacement = g;
+        } else {
+            org.teavm.model.instructions.PutFieldInstruction p = new org.teavm.model.instructions.PutFieldInstruction();
+            p.setInstance(inv.getArguments().get(0));
+            p.setField(fref);
+            p.setFieldType(field.getType());
+            p.setValue(inv.getArguments().get(1));
+            replacement = p;
+        }
+        replacement.setLocation(inv.getLocation());
+        inv.replace(replacement);
     }
 
     private void rewrite(InvokeInstruction inv, Program program, ClassHolderTransformerContext context) {
         MethodReference ref = inv.getMethod();
         if (ref.getName().equals("<init>")) {
-            if (resolves(ref, context)) return;
+            boolean resolved = resolves(ref, context);
             Redirect r = constructorRedirects.get(key(ref));
+            // override__new forces the factory even when TeaVM has the constructor (e.g. to swap in a fixed subclass).
+            if (resolved && (r == null || !r.force)) return;
             if (r == null) {
                 aliasSuperConstructor(inv, ref);
                 return;
@@ -348,9 +386,10 @@ final class RedirectTransformer implements ClassHolderTransformer {
             MethodReference target = r.target;
             Variable instance = inv.getInstance();
             if (instance == null) return;
-            // drop `new Owner` that produced the instance; the factory call defines it instead
+            // drop `new Owner` that produced the instance; the factory call defines it instead. A super(...) call from a
+            // subclass constructor has no `new` to drop; a resolvable one is left alone.
             if (!deleteConstruct(program, instance, ref.getClassName())) {
-                aliasSuperConstructor(inv, ref);
+                if (!resolved) aliasSuperConstructor(inv, ref);
                 return;
             }
             inv.setMethod(target);

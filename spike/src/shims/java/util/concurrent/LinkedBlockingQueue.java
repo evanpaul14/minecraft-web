@@ -7,7 +7,7 @@ import java.util.Iterator;
 
 /** Web shim: blocking operations that would need to wait throw instead (single-thread runtime). */
 public class LinkedBlockingQueue<E> extends AbstractQueue<E> implements BlockingQueue<E> {
-    private final ArrayDeque<E> items = new ArrayDeque<>();
+    private final ArrayDeque<E> items = new java.util.WebArrayDeque<>();
     private final int capacity;
 
     public LinkedBlockingQueue() { this(Integer.MAX_VALUE); }

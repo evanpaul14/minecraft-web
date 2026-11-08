@@ -15,6 +15,7 @@
 </script>
 <script src="teavm-runtime.js"></script>
 <script src="web-host.js"></script>
+<script src="res-bundle.js"></script>
 <script src="shaderxlat.js"></script>
 <script>
 const out = document.getElementById('out');
@@ -35,20 +36,23 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
     if (adapter) { mcwebHost.gpuDevice = await adapter.requestDevice(); log('WebGPU device ready'); }
     else log('WebGPU unavailable');
   } catch (e) { log('WebGPU init failed:', e.message); }
-  // Resources are read synchronously by the game: fetch the whole bundle first (see serve.cjs).
-  {
-    const buf = await (await fetch('/res-bundle')).arrayBuffer();
-    const hl = new DataView(buf).getUint32(0, true);
-    const entries = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
-    const base = 4 + hl, map = new Map(), jar = [];
-    for (const e of entries) { if (!map.has(e.p) || !e.lib) map.set(e.p, e); if (!e.lib) jar.push(e.p); }
-    const index = jar.join('\n');
-    globalThis.mcwebResource = (p) => { const e = map.get(p); return e ? new Int8Array(buf, base + e.o, e.n) : null; };
-    globalThis.mcwebResourceIndex = () => index;
-    log('resource bundle:', entries.length, 'files');
-  }
+  // Resources are read synchronously by the game: fetch the whole bundle first (see serve.cjs, res-bundle.js).
+  const bundle = await (await fetch('/res-bundle')).arrayBuffer();
+  log('resource bundle:', mcwebInstallBundle(bundle), 'files');
   mcwebShaderXlatInit(await (await fetch('shaderxlat.wasm')).arrayBuffer());
-  const teavm = await TeaVM.wasmGC.load('/build/web/wasm-gc/mcweb-spike.wasm', {
+  // Compile once; the server worker (singleplayer server, see server-worker.js) instantiates the same module.
+  const module = await WebAssembly.compileStreaming(fetch('/build/web/wasm-gc/mcweb-spike.wasm'), { builtins: ['js-string'] });
+  const worker = new Worker('server-worker.js');
+  globalThis.mcwebNet = mcwebMakeNet(worker);
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.t === 'log') console[m.k]('[server] ' + m.s);
+    else if (m.t === 'ctl') console.log('[server-ctl] ' + m.j);
+    else mcwebNet.accept(m);
+  };
+  worker.onerror = (e) => console.error('[server] worker failed:', e.message);
+  worker.postMessage({ t: 'boot', module, bundle: bundle.slice(0), diagnostics: !!globalThis.mcwebDiagnostics });
+  const teavm = await TeaVM.wasmGC.load(module, {
     installImports(imp) { // JS WeakRef rejects null; java.lang.ref.WeakReference allows a null referent.
       const orig = imp.teavm.createWeakRef;
       imp.teavm.createWeakRef = (v, r, q) => v == null ? { deref() { return undefined; } } : orig(v, r, q);

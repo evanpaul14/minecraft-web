@@ -69,7 +69,7 @@ dependencies {
 }
 
 teavm.wasmGC {
-    mainClass = (findProperty("probe") as String?) ?: "net.minecraft.client.main.Main"
+    mainClass = (findProperty("probe") as String?) ?: "web.shim.Boot"
     outputDir = layout.buildDirectory.dir(if (findProperty("probe") != null) "probe" else "web").get().asFile
     obfuscated = false
     // Fast feedback while the compat layer is incomplete: the build only needs to reach

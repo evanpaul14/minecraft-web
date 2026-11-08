@@ -78,4 +78,12 @@ final class MemoryFileChannel extends FileChannel {
     public FileLock tryLock(long position, long size, boolean shared) { return new MemLock(); }
     public void close() { open = false; }
     public boolean isOpen() { return open; }
+
+    static java.util.List<String> keys(String prefix) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String k : FILES.keySet()) if (k.startsWith(prefix)) out.add(k);
+        return out;
+    }
+    static byte[] read(String key) { Data d = FILES.get(key); return d == null ? null : Arrays.copyOf(d.buf, d.size); }
+    static void write(String key, byte[] bytes) { Data d = new Data(); d.buf = bytes.clone(); d.size = bytes.length; FILES.put(key, d); }
 }

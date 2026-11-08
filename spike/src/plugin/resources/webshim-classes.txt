@@ -103,3 +103,4 @@ web.shim.net_minecraft_util_ClassTreeIdRegistry
 web.shim.net_minecraft_client_particle_ParticleGroup
 web.shim.net_minecraft_server_players_PlayerList
 web.shim.net_minecraft_client_multiplayer_LevelLoadTracker
+web.shim.java_util_ArrayDeque

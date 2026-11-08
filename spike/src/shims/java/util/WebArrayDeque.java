@@ -4,18 +4,27 @@ package java.util;
  * Web shim: TeaVM's ArrayDeque iterator advances its index a second time after Iterator.remove(), which skips an element and
  * runs past the tail (returning null); Minecraft's particle groups remove dead particles while iterating. This ring buffer
  * removes by shifting the following elements down, so the iterator simply keeps its logical position.
+ *
+ * <p>A java.util.ArrayDeque shim would be ignored (TeaVM's class library wins for classes it has), so this is a subclass that
+ * overrides every method and never uses the superclass storage. Game code gets it through a forced constructor redirect
+ * (web.shim.java_util_ArrayDeque); ConcurrentLinkedQueue/Deque shims extend it.
  */
-public class ArrayDeque<E> extends AbstractCollection<E> implements Deque<E>, Cloneable, java.io.Serializable {
+public class WebArrayDeque<E> extends ArrayDeque<E> {
     private Object[] elements;
     private int head;
     private int size;
     private int modCount;
 
-    public ArrayDeque() { this(16); }
+    /** Factories typed as ArrayDeque, so the build-time plugin can load the redirect shim without loading this java.util class. */
+    public static <E> ArrayDeque<E> create() { return new WebArrayDeque<>(); }
+    public static <E> ArrayDeque<E> create(int numElements) { return new WebArrayDeque<>(numElements); }
+    public static <E> ArrayDeque<E> create(Collection<? extends E> c) { return new WebArrayDeque<>(c); }
 
-    public ArrayDeque(int numElements) { elements = new Object[Math.max(numElements, 1) + 1]; }
+    public WebArrayDeque() { this(16); }
 
-    public ArrayDeque(Collection<? extends E> c) { this(c.size()); addAll(c); }
+    public WebArrayDeque(int numElements) { super(); elements = new Object[Math.max(numElements, 1) + 1]; }
+
+    public WebArrayDeque(Collection<? extends E> c) { this(c.size()); addAll(c); }
 
     private int physical(int logical) { return (head + logical) % elements.length; }
 
@@ -123,7 +132,40 @@ public class ArrayDeque<E> extends AbstractCollection<E> implements Deque<E>, Cl
     public Iterator<E> iterator() { return new Itr(false); }
     public Iterator<E> descendingIterator() { return new Itr(true); }
 
-    public ArrayDeque<E> clone() { return new ArrayDeque<E>(this); }
+    public WebArrayDeque<E> clone() { return new WebArrayDeque<E>(this); }
+
+    public boolean addAll(Collection<? extends E> c) { boolean changed = false; for (E e : c) { addLast(e); changed = true; } return changed; }
+    public boolean removeIf(java.util.function.Predicate<? super E> filter) {
+        boolean removed = false;
+        for (Iterator<E> it = iterator(); it.hasNext(); ) if (filter.test(it.next())) { it.remove(); removed = true; }
+        return removed;
+    }
+    public boolean removeAll(Collection<?> c) { return removeIf(c::contains); }
+    public boolean retainAll(Collection<?> c) { return removeIf(e -> !c.contains(e)); }
+    public void forEach(java.util.function.Consumer<? super E> action) { for (int i = 0; i < size; i++) action.accept(at(i)); }
+    public Object[] toArray() { Object[] a = new Object[size]; for (int i = 0; i < size; i++) a[i] = at(i); return a; }
+    @SuppressWarnings("unchecked")
+    public <T> T[] toArray(T[] a) {
+        if (a.length < size) a = (T[]) java.lang.reflect.Array.newInstance(a.getClass().getComponentType(), size);
+        for (int i = 0; i < size; i++) a[i] = (T) at(i);
+        if (a.length > size) a[size] = null;
+        return a;
+    }
+    public String toString() {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < size; i++) { if (i > 0) sb.append(", "); sb.append(at(i)); }
+        return sb.append(']').toString();
+    }
+    public Spliterator<E> spliterator() {
+        Iterator<E> it = iterator();
+        int n = size;
+        return new Spliterator<E>() {
+            public boolean tryAdvance(java.util.function.Consumer<? super E> action) { if (!it.hasNext()) return false; action.accept(it.next()); return true; }
+            public Spliterator<E> trySplit() { return null; }
+            public long estimateSize() { return n; }
+            public int characteristics() { return Spliterator.ORDERED | Spliterator.NONNULL | Spliterator.SIZED; }
+        };
+    }
 
     private final class Itr implements Iterator<E> {
         private final boolean descending;
