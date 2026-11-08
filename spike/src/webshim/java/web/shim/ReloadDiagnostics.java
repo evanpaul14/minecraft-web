@@ -59,6 +59,14 @@ public final class ReloadDiagnostics {
                 System.out.println(sb);
             }
         }
+        if (frames % 300 == 0) {
+            try {
+                net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+                net.minecraft.client.multiplayer.ClientLevel lvl = mc.level;
+                System.out.println("[diag] client level=" + (lvl != null) + " player=" + (mc.player != null)
+                    + " chunks=" + (lvl == null ? -1 : lvl.getChunkSource().getLoadedChunksCount()));
+            } catch (Throwable e) { System.out.println("[diag] client err=" + e); }
+        }
         if (frames % 300 != 0 || NAMES.isEmpty()) return;
         StringBuilder pending = new StringBuilder();
         int done = 0;
