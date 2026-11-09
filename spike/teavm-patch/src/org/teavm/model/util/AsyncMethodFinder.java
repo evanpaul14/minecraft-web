@@ -72,8 +72,9 @@ public class AsyncMethodFinder {
     // whose initializer can reach any suspension point in the (imprecise) call graph made all its static methods async, and
     // with them most of the game (Mth.lerp via Mth.<clinit> -> Util.make -> ... -> Thread.sleep): ~30% of the worker's CPU
     // went to Fiber bookkeeping. With the system property mcweb.clinitSync set (to a deny-list file, one class per line),
-    // initializers of net.minecraft.* / com.mojang.* classes not on the list do not make their callers async. Such an
-    // initializer must never actually suspend: web.shim.ClinitGuard (injected by the build plugin) throws if one tries.
+    // initializers of game and library classes (not java.*, javax.*, jdk.*, sun.*, org.teavm.*, web.*) not on the list do
+    // not make their callers async (library ones too: Throwable.fillInStackTrace reached netty's DefaultPromise.<clinit>,
+    // which made every exception constructor async, String.format ICU's). Such an initializer must never actually suspend: web.shim.ClinitGuard (injected by the build plugin) throws if one tries.
     private static final java.util.Set<String> CLINIT_DENY = readClinitDeny();
     private int clinitCuts;
     private final Set<MethodReference> clinitCutSet = new HashSet<>();
@@ -97,8 +98,30 @@ public class AsyncMethodFinder {
         return deny;
     }
 
+    // Library and game classes: everything except the class library (java.*, javax.*, jdk.*, sun.*), TeaVM and our shims
+    // (web.*). JDK-side initializers stay async: TeaVM's own runtime may legitimately block in them.
+    private static boolean isRuntimeClass(String className) {
+        return className.startsWith("java.") || className.startsWith("javax.") || className.startsWith("jdk.")
+                || className.startsWith("sun.") || className.startsWith("org.teavm.") || className.startsWith("web.");
+    }
+
+    // Sync methods besides class initializers: Throwable's constructors, every fillInStackTrace() and toString() override, and
+    // Formatter.format (see RedirectTransformer.isSyncMethod, which guards them; keep the two in step). Through the imprecise
+    // call graph they made every method that can throw or build an error message async (Holder.value, PalettedContainer.get).
+    private static boolean isSyncMethod(MethodReference ref) {
+        if (CLINIT_DENY == null || CLINIT_DENY.contains(ref.getClassName() + "." + ref.getName())) {
+            return false;
+        }
+        String name = ref.getName();
+        return (ref.getClassName().equals("java.lang.Throwable") && name.equals("<init>"))
+                || (name.equals("fillInStackTrace") && ref.parameterCount() == 0
+                && ref.getReturnType().isObject("java.lang.Throwable"))
+                || (name.equals("toString") && ref.parameterCount() == 0 && ref.getReturnType().isObject(String.class))
+                || (ref.getClassName().equals("java.util.Formatter") && name.equals("format"));
+    }
+
     public static boolean isSyncClinitClass(String className) {
-        return CLINIT_DENY != null && (className.startsWith("net.minecraft.") || className.startsWith("com.mojang."))
+        return CLINIT_DENY != null && !isRuntimeClass(className)
                 && !CLINIT_DENY.contains(className);
     }
 
@@ -228,7 +251,8 @@ public class AsyncMethodFinder {
         // A sync initializer must stay out of asyncMethods: in it, its body would get suspend/resume code and every
         // InitClass of it a split point, while the callers (cut here) stay sync. That mismatch underflowed the fiber
         // stack at boot (Fiber.popInt -> aiiobe recursion, run clinit1).
-        if (methodRef.getName().equals("<clinit>") && isSyncClinitClass(methodRef.getClassName())) {
+        if ((methodRef.getName().equals("<clinit>") && isSyncClinitClass(methodRef.getClassName()))
+                || isSyncMethod(methodRef)) {
             if (clinitCutSet.add(methodRef)) {
                 clinitCuts++;
             }

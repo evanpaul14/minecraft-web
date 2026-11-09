@@ -202,6 +202,7 @@ final class RedirectTransformer implements ClassHolderTransformer {
             return;
         }
         if (isSyncClinitClass(cls.getName())) guardClinit(cls);
+        if (CLINIT_DENY != null) guardSyncMethods(cls);
         if (cls.getName().startsWith(SHIM_PACKAGE) && !cls.getName().startsWith(ACCESS_PACKAGE)) {
             rewriteAccessCalls(cls, context);
             return;
@@ -266,8 +267,15 @@ final class RedirectTransformer implements ClassHolderTransformer {
         return deny;
     }
 
+    // Library and game classes: everything except the class library (java.*, javax.*, jdk.*, sun.*), TeaVM and our shims
+    // (web.*). JDK-side initializers stay async: TeaVM's own runtime may legitimately block in them.
+    private static boolean isRuntimeClass(String className) {
+        return className.startsWith("java.") || className.startsWith("javax.") || className.startsWith("jdk.")
+                || className.startsWith("sun.") || className.startsWith("org.teavm.") || className.startsWith("web.");
+    }
+
     private static boolean isSyncClinitClass(String className) {
-        return CLINIT_DENY != null && (className.startsWith("net.minecraft.") || className.startsWith("com.mojang."))
+        return CLINIT_DENY != null && !isRuntimeClass(className)
             && !CLINIT_DENY.contains(className);
     }
 
@@ -276,11 +284,40 @@ final class RedirectTransformer implements ClassHolderTransformer {
     private static final MethodReference GUARD_EXIT = new MethodReference("web.shim.ClinitGuard", "exit", ValueType.VOID);
     private static final MethodReference GUARD_CHECK = new MethodReference("web.shim.ClinitGuard", "check", ValueType.VOID);
 
+    /**
+     * Sync methods besides class initializers (same rule as the AsyncMethodFinder patch, which keeps them out of the async set
+     * and stops them making their callers async): Throwable's constructors, every fillInStackTrace() and toString() override,
+     * and Formatter.format. Through the imprecise call graph (fillInStackTrace -> Class.getName -> toString -> ... -> some
+     * lazy init that may block) they were async, which made every method that can throw or build an error message async:
+     * Holder.value, Level.dimensionType, PalettedContainer.get (Validate.inclusiveBetween -> String.format), String(char[],
+     * int, int) (its bounds-check exception). A label "Class.method" in clinit-sync-deny.txt restores one.
+     */
+    static boolean isSyncMethod(String className, String name, String desc) {
+        if (CLINIT_DENY == null || CLINIT_DENY.contains(className + "." + name)) return false;
+        return (className.equals("java.lang.Throwable") && name.equals("<init>"))
+            || (name.equals("fillInStackTrace") && desc.equals("()Ljava/lang/Throwable;"))
+            || (name.equals("toString") && desc.equals("()Ljava/lang/String;"))
+            || (className.equals("java.util.Formatter") && name.equals("format"));
+    }
+
+    private static void guardSyncMethods(ClassHolder cls) {
+        for (MethodHolder method : cls.getMethods()) {
+            if (method.getProgram() != null && isSyncMethod(cls.getName(), method.getName(),
+                    method.getDescriptor().toString().substring(method.getName().length()))) {
+                guardMethod(method, cls.getName() + "." + method.getName());
+            }
+        }
+    }
+
     /** ClinitGuard.enter(name) at the start of the class initializer, ClinitGuard.exit() before each return. */
     private static void guardClinit(ClassHolder cls) {
         MethodHolder clinit = cls.getMethod(new org.teavm.model.MethodDescriptor("<clinit>", ValueType.VOID));
         if (clinit == null || clinit.getProgram() == null) return;
-        Program program = clinit.getProgram();
+        guardMethod(clinit, cls.getName());
+    }
+
+    private static void guardMethod(MethodHolder methodHolder, String label) {
+        Program program = methodHolder.getProgram();
         for (int b = 0; b < program.basicBlockCount(); b++) {
             BasicBlock block = program.basicBlockAt(b);
             if (block == null) continue;
@@ -293,10 +330,30 @@ final class RedirectTransformer implements ClassHolderTransformer {
                 insn.insertPrevious(exit);
             }
         }
+        // Exception-safe: a catch-all handler on every block calls exit() and rethrows, so an exception that leaves the method
+        // (a toString that throws and is caught by the caller) does not leave the guard depth raised.
+        int original = program.basicBlockCount();
+        BasicBlock handler = program.createBasicBlock();
+        Variable exc = program.createVariable();
+        handler.setExceptionVariable(exc);
+        InvokeInstruction exitOnThrow = new InvokeInstruction();
+        exitOnThrow.setType(InvocationType.SPECIAL);
+        exitOnThrow.setMethod(GUARD_EXIT);
+        handler.add(exitOnThrow);
+        RaiseInstruction rethrow = new RaiseInstruction();
+        rethrow.setException(exc);
+        handler.add(rethrow);
+        for (int b = 0; b < original; b++) {
+            BasicBlock block = program.basicBlockAt(b);
+            if (block == null) continue;
+            org.teavm.model.TryCatchBlock tcb = new org.teavm.model.TryCatchBlock();
+            tcb.setHandler(handler);
+            block.getTryCatchBlocks().add(tcb);
+        }
         BasicBlock first = program.basicBlockAt(0);
         Variable name = program.createVariable();
         org.teavm.model.instructions.StringConstantInstruction str = new org.teavm.model.instructions.StringConstantInstruction();
-        str.setConstant(cls.getName());
+        str.setConstant(label);
         str.setReceiver(name);
         InvokeInstruction enter = new InvokeInstruction();
         enter.setType(InvocationType.SPECIAL);

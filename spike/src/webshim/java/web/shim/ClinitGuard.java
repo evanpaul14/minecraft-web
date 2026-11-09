@@ -2,7 +2,7 @@ package web.shim;
 
 /**
  * Runtime check for "sync class initializers" (see the mcweb patch to TeaVM's AsyncMethodFinder and RedirectTransformer):
- * initializers of most net.minecraft.* / com.mojang.* classes no longer make their callers async, which is only correct if
+ * initializers of most game and library classes (not java.*, org.teavm.*, web.*) no longer make their callers async, which is only correct if
  * they never suspend. The build plugin injects {@link #enter}/{@link #exit} into those initializers and {@link #check} into
  * Fiber.suspend, so a suspension inside one fails loudly, naming the class (add it to spike/clinit-sync-deny.txt), instead
  * of silently corrupting the fiber's stack. No static initializer of its own: it runs inside Fiber.suspend.
@@ -32,7 +32,7 @@ public final class ClinitGuard {
         fail(cls);
     }
 
-    @org.teavm.jso.JSBody(params = "cls", script = "var m = '[mcweb] suspension inside sync class initializer ' + cls"
+    @org.teavm.jso.JSBody(params = "cls", script = "var m = '[mcweb] suspension inside sync method or class initializer ' + cls"
         + " + ': add it to spike/clinit-sync-deny.txt and rebuild'; console.error(m); throw new Error(m);")
     private static native void fail(String cls);
 }

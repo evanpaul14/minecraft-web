@@ -24,3 +24,12 @@ The fix adds `itf.cls.hasModifier(INTERFACE)` to the two acceptance checks. The 
   non-null vs nullable validation error in async-split functions.
 - Workflow: after each build run `wasm-opt --all-features build/web/wasm-gc/mcweb-spike.wasm -o /dev/null` (lists all validation errors in ~16 s;
   V8 reports one per run), then `node --stack-size=8000 harness/run-node.cjs`.
+- `AsyncMethodFinder` ("sync methods"; active only when the system property `mcweb.clinitSync` names a deny-list file, which
+  `build.gradle.kts` sets): class initializers of game and library classes (everything but `java.*`, `javax.*`, `jdk.*`,
+  `sun.*`, `org.teavm.*`, `web.*`), `Throwable` constructors, every `fillInStackTrace()` / `toString()` override and
+  `Formatter.format` stay out of the async set and do not make their callers async. TeaVM's call graph is imprecise (a
+  megamorphic `toString` reaches some lazy init that may block), so without this most of the game was async and ~25% of the
+  worker's CPU went to fiber bookkeeping. The build plugin guards each such method with `web.shim.ClinitGuard` (exception-safe
+  enter/exit; `Fiber.suspend` fails loudly inside one); a deny-list line `pkg.Class` (initializer) or `pkg.Class.method`
+  restores TeaVM's treatment. `MCWEB_ASYNC_REPORT=<file>` and `MCWEB_ASYNC_WHY=<substr,...>` write the async roots and the
+  call chain that made a method async.
