@@ -73,7 +73,8 @@ public final class ServerWorker {
                 // Files of this world follow: first its saved files from IndexedDB, then the page's (server-worker.js).
                 Persist.wipe(ctl.get("root").getAsString());
             } else if ("stop".equals(type)) {
-                if (server != null) server.halt(false);
+                // The page waits for 'stopped' before it opens a world (ServerLink.stopPending): answer even with no server.
+                if (server != null) server.halt(false); else status("stopped", null);
             } else if ("start".equals(type)) {
                 if (server != null) {
                     server.halt(false);

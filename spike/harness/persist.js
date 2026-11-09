@@ -29,6 +29,10 @@ globalThis.mcwebPersist = (() => {
       const [keys, vals] = await Promise.all([run('readonly', s => s.getAllKeys(range(prefix))), run('readonly', s => s.getAll(range(prefix)))]);
       return keys.map((k, i) => ({ k, b: vals[i] instanceof Int8Array ? vals[i] : new Int8Array(vals[i].buffer || vals[i]) }));
     },
+    /** Keys starting with prefix (no values). */
+    keys(prefix) { return run('readonly', s => s.getAllKeys(range(prefix))); },
+    /** Resolves once every write issued so far has completed or failed. */
+    async settled() { while (pending > 0) await new Promise(r => setTimeout(r, 20)); },
     /** Entries loaded before the game starts (page: every 'vfs:' file), consumed once by Persist.restore(). */
     preloaded: [],
     takePreloaded() { const p = api.preloaded; api.preloaded = []; return p; },

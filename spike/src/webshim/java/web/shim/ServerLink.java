@@ -30,6 +30,10 @@ public final class ServerLink {
     private ServerLink() {}
 
     private static int generation;
+    private static String motd = "";
+
+    /** The open worker world's MOTD (the page has no IntegratedServer to ask). */
+    static String motd() { return motd; }
     private static boolean sentPause;
 
     /** True while the client plays a world served by the worker. */
@@ -38,12 +42,34 @@ public final class ServerLink {
         return listener != null && listener.getConnection() instanceof WorkerConnection;
     }
 
-    /** Applies the files the worker saved (level.dat, playerdata, ...; see {@link Persist}) to the page's file system. */
+    /**
+     * True from a 'stop' until the worker reports its server stopped. The worker's final save (level.dat, playerdata, region
+     * files) is still in flight until then: a world opened in that window would be wiped in the worker while the old server
+     * writes it, and the page would send its stale copies of files the final save is about to replace.
+     */
+    private static boolean stopPending;
+
+    /** Leaving the world: the worker saves and stops its server (WorkerConnection.disconnect). */
+    static void sendStop() {
+        stopPending = true;
+        WebNet.sendControl("{\"type\":\"stop\"}");
+    }
+
+    /**
+     * Applies the files the worker saved (level.dat, playerdata, ...; see {@link Persist}) to the page's file system, and notes
+     * when its server has stopped. Both come through the control queue in the order the worker sent them, so once 'stopped' is
+     * seen every file of the final save has been applied.
+     */
     static void pollWorkerFiles() {
         if (!WebNet.available()) return;
         for (int i = 0; i < 256; i++) {
             WebNet.Msg m = WebNet.pollControl();
             if (m == null) return;
+            if ("ctl".equals(m.getT())) {
+                String j = m.getJ();
+                if (j.contains("\"type\":\"status\"") && (j.contains("\"state\":\"stopped\"") || j.contains("\"state\":\"failed\""))) stopPending = false;
+                continue;
+            }
             if (!"file".equals(m.getT())) continue;
             try {
                 Persist.apply(m.getP(), m.getB().copyToJavaArray());
@@ -65,8 +91,20 @@ public final class ServerLink {
         WebNet.sendControl(msg.toString());
     }
 
+    /** An open that waits for the previous world's final save (see {@link #stopPending}); run by {@link #runDeferredOpen}. */
+    private static Runnable deferredOpen;
+    private static long deferredSince;
+
     static void openWorld(Minecraft mc, LevelStorageSource.LevelStorageAccess access, WorldStem worldStem,
                           Optional<GameRules> gameRules, boolean newWorld) {
+        if (stopPending) {
+            // Do not block the page (no frames would render): show "Saving world" and open once the worker has stopped.
+            deferredOpen = () -> openWorld(mc, access, worldStem, gameRules, newWorld);
+            deferredSince = System.currentTimeMillis();
+            mc.gui.setScreen(new net.minecraft.client.gui.screens.GenericMessageScreen(
+                net.minecraft.network.chat.Component.translatable("menu.savingLevel")));
+            return;
+        }
         mc.disconnectWithProgressScreen();
         LevelLoadTracker loadTracker = new LevelLoadTracker(newWorld ? 500L : 0L);
         mc.gui.setScreen(new LevelLoadingScreen(loadTracker, LevelLoadingScreen.Reason.OTHER));
@@ -75,6 +113,7 @@ public final class ServerLink {
         String levelId = access.getLevelId();
         try {
             WorldData data = worldStem.worldDataAndGenSettings().data();
+            motd = mc.getUser().getName() + " - " + data.getLevelName(); // as WorkerServer.initServer
             access.saveDataTag(data);
             Path root = access.getLevelPath(LevelResource.ROOT).toAbsolutePath().normalize();
             // The integrated server would write these from memory on its first save; the worker reads them from disk.
@@ -113,6 +152,24 @@ public final class ServerLink {
             new ClientHandshakePacketListenerImpl(connection, mc, null, null, newWorld, Duration.ZERO, status -> {}, loadTracker, null));
         connection.send(new ServerboundHelloPacket(mc.getUser().getName(), mc.getUser().getProfileId()));
         web.shim.access.net_minecraft_client_Minecraft.field_set_pendingConnection(mc, connection);
+        // As doWorldLoad does for the integrated server: the pause menu then offers "Save and Quit to Title" and leaving goes
+        // back to the title screen, not the multiplayer list (Minecraft.disconnectFromWorld; reset by Minecraft.disconnect).
+        web.shim.access.net_minecraft_client_Minecraft.field_set_isLocalServer(mc, true);
+    }
+
+    /**
+     * Once per frame (Minecraft.hasSingleplayerServer, after {@link #pollWorkerFiles}): runs a deferred open when the worker has
+     * stopped, or after 2 minutes without an answer (a worker that crashed mid-save never sends one).
+     */
+    static void runDeferredOpen() {
+        if (deferredOpen == null) return;
+        long waited = System.currentTimeMillis() - deferredSince;
+        if (stopPending && waited < 120_000) return;
+        System.out.println("[link] waited " + waited + " ms for the previous world to finish saving" + (stopPending ? " (timed out)" : ""));
+        stopPending = false;
+        Runnable open = deferredOpen;
+        deferredOpen = null;
+        open.run();
     }
 
     /** Sends every file under root: those in the in-memory file system and those behind FileChannel (region files, locks). */

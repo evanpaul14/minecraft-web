@@ -247,7 +247,7 @@ public final class WorkerConnection extends Connection {
         open = false;
         WebNet.sendClose(gen);
         // Leaving the world on the page ends the singleplayer session: the worker saves and stops its server.
-        if (getReceiving() == PacketFlow.CLIENTBOUND) WebNet.sendControl("{\"type\":\"stop\"}");
+        if (getReceiving() == PacketFlow.CLIENTBOUND) ServerLink.sendStop();
     }
 
     @Override

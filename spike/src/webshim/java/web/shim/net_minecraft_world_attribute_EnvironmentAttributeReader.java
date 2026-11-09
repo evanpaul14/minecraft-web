@@ -14,7 +14,11 @@ import net.minecraft.world.phys.Vec3;
  * answer only changes with the biome. Cache it per 4x4x4 cell (biomes are stored per cell) for a few seconds; every other
  * attribute goes straight through. Per block position missed almost always (entities move; run pace4: no gain). Near a biome
  * border the cell's cached answer can differ from vanilla's per-block fiddled biome; the value only weights natural spawning
- * (spawn costs exist in a few Nether biomes). Calls inside shim classes are not redirected, so {@code self.getValue} reaches
+ * (spawn costs exist in a few Nether biomes).
+ *
+ * <p>AMBIENT_PARTICLES (ClientLevel.doAnimateTick, ~1330 random blocks around the player per client tick: ash, spores, ...)
+ * is cached the same way on the page: it was 15% of all page CPU in the world (profile f1-pprof1), a third of the client
+ * tick, which is what limits the page's frame rate. Calls inside shim classes are not redirected, so {@code self.getValue} reaches
  * the original.
  */
 public final class net_minecraft_world_attribute_EnvironmentAttributeReader {
@@ -31,13 +35,18 @@ public final class net_minecraft_world_attribute_EnvironmentAttributeReader {
     }
 
     public static <V> V override_getValue(EnvironmentAttributeReader self, EnvironmentAttribute<V> attribute, BlockPos pos) {
-        if (attribute != EnvironmentAttributes.NATURAL_MOB_SPAWNS) return self.getValue(attribute, pos);
+        if (!cachedAttribute(attribute)) return self.getValue(attribute, pos);
         return cached(self, attribute, pos.getX(), pos.getY(), pos.getZ(), pos, null);
     }
 
     public static <V> V override_getValue(EnvironmentAttributeReader self, EnvironmentAttribute<V> attribute, Vec3 pos) {
-        if (attribute != EnvironmentAttributes.NATURAL_MOB_SPAWNS) return self.getValue(attribute, pos);
+        if (!cachedAttribute(attribute)) return self.getValue(attribute, pos);
         return cached(self, attribute, net.minecraft.util.Mth.floor(pos.x), net.minecraft.util.Mth.floor(pos.y), net.minecraft.util.Mth.floor(pos.z), null, pos);
+    }
+
+    /** Attributes that are pure biome lookups, asked for at many positions per tick. */
+    private static boolean cachedAttribute(EnvironmentAttribute<?> attribute) {
+        return attribute == EnvironmentAttributes.NATURAL_MOB_SPAWNS || attribute == EnvironmentAttributes.AMBIENT_PARTICLES;
     }
 
     @SuppressWarnings("unchecked")
@@ -50,7 +59,8 @@ public final class net_minecraft_world_attribute_EnvironmentAttributeReader {
             cache.clear();
             c.start = now;
         }
-        long key = BlockPos.asLong(x >> 2, y >> 2, z >> 2);
+        // Low bit: which attribute (both live in the same per-dimension map).
+        long key = BlockPos.asLong(x >> 2, y >> 2, z >> 2) << 1 | (attribute == EnvironmentAttributes.AMBIENT_PARTICLES ? 1 : 0);
         Object v = cache.get(key);
         if (v == null) {
             v = blockPos != null ? self.getValue(attribute, blockPos) : self.getValue(attribute, vecPos);

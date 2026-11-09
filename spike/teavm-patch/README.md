@@ -39,3 +39,7 @@ The fix adds `itf.cls.hasModifier(INTERFACE)` to the two acceptance checks. The 
   collection), so `toArray()`/`toList()` allocated a too-small array and threw `ArrayIndexOutOfBoundsException` (any
   `sorted().toList()`, e.g. `LevelStorageSource.loadLevelSummaries`). Now returns the elements left in the sorted array.
   `build.gradle.kts` substitutes the version in every configuration (`configurations.all`).
+- `TTemplateCollections.NElementSet` / `NEtriesMap` (`Set.of`, `Set.copyOf`, `Map.of`, `Map.copyOf`): the copy constructor packed
+  the hash table into a dense array and the varargs one filled it to 100%, so `contains`/`get` scanned every element on a miss
+  (and an empty `NEtriesMap.get` divided by zero). Now a dense element array for iteration plus an open-addressing index
+  (power-of-two size, at most half full, `1 + position`, 0 = empty). Checked by the probe `web.probe.CollProbe`.

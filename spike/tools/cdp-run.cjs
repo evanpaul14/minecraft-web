@@ -65,6 +65,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         const r = await send('Profiler.start', {}, workerSession); lines.push('WPROF segment ' + (i + 1) + ' started at ' + wprof[i] + (r && r.error ? ' ERROR ' + JSON.stringify(r.error) : '')); }
     }
   })();
+  // PPROF="re0;re1;...": the same for the page (main thread): <prefix>-pprof<i>.txt / .cpuprofile.
+  const pprof = (process.env.PPROF || '').split(';').filter(Boolean);
+  if (pprof.length) (async () => {
+    await send('Profiler.enable'); await send('Profiler.setSamplingInterval', { interval: 1000 });
+    for (let i = 0; i < pprof.length; i++) {
+      const rx = new RegExp(pprof[i]); while (!lines.some(l => !l.startsWith('POST ') && rx.test(l))) await sleep(500);
+      if (i > 0) { const r = await send('Profiler.stop'); if (r && r.profile) {
+        fs.writeFileSync(`${prefix}-pprof${i}.cpuprofile`, JSON.stringify(r.profile)); fs.writeFileSync(`${prefix}-pprof${i}.txt`, summarize(r.profile, pprof[i - 1] + ' -> ' + pprof[i]));
+        lines.push(`PPROF segment ${i} written (${pprof[i - 1]} -> ${pprof[i]})`); } else lines.push('PPROF stop failed ' + JSON.stringify(r)); }
+      if (i < pprof.length - 1) { await send('Profiler.start'); lines.push('PPROF segment ' + (i + 1) + ' started at ' + pprof[i]); }
+    }
+  })();
   if (process.env.WAIT_FOR && !/mcwebDiagnostics/.test(process.env.PRE || '')) process.env.PRE = (process.env.PRE || '') + ';globalThis.mcwebDiagnostics=1';
   if (process.env.PRE) await send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.PRE }); // e.g. PRE='globalThis.mcwebDiagnostics=1'
   if (process.env.VP) { const [w, h] = process.env.VP.split(',').map(Number); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); } // VP=1280,720 pins the viewport (canvas is 60vh)
