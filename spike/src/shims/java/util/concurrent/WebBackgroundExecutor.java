@@ -9,15 +9,19 @@ import java.util.List;
  * Two instances:
  * <ul>
  *   <li>{@link #instance()}: the stronghold ring search ({@code ChunkGeneratorStructureState.generateRingPositions}, ~100 s in
- *   the worker). Held until {@link #release()} (the server calls it once a player is in the world), paced to ~1/5 of the CPU.</li>
+ *   the worker). Held until {@link #release()} (the server calls it once a player is in the world), and after that it only
+ *   runs while the worldgen fiber is idle: terrain near the player comes first. Chunks near spawn never need the rings
+ *   (AbstractSpreadingStructurePlacement shim); a far chunk that does waits on them, and waiters lift every hold.</li>
  *   <li>{@link #worldgen()}: ChunkMap's executor (chunk generation steps, lighting, ticket updates), so the server thread keeps
  *   ticking and sending chunks while the world generates. Never held. Unpaced before {@link #release()} (spawn preparation:
- *   the server only waits for it); after it, paced to ~1/2 of the CPU (sleep capped at 1 s), and the server yields after each
- *   tick (WorkerServer). Unpaced, one heavy fill (~2.5 s) ran between every two ticks: 3-4 TPS (run g5).</li>
+ *   the server only waits for it).</li>
  * </ul>
  *
- * <p>Fibers are cooperative and a task cannot be interrupted, so each task blocks the other fibers while it runs. Pacing: after a
- * task of d ms the fiber sleeps pace * d ms, i.e. it takes about 1 / (pace + 1) of the CPU. While some thread waits on a
+ * <p>Fibers are cooperative and a task cannot be interrupted, so each task blocks the other fibers while it runs. After
+ * {@link #release()}, once a slice of work has run, a fiber yields to the server while its next tick is due (see
+ * {@link #setServerDue}), for at most pace * (slice busy time): it takes at least 1 / (pace + 1) of the CPU when the server
+ * is overloaded, and all spare CPU when it is not. (A fixed sleep of pace * d left the CPU half idle with 2 ms server ticks;
+ * no yield at all ran one heavy fill (~2.5 s) between every two ticks: 3-4 TPS, run g5.) While some thread waits on a
  * result (CompletableFuture.join), tasks run back to back.
  */
 public final class WebBackgroundExecutor implements Executor {
@@ -27,6 +31,8 @@ public final class WebBackgroundExecutor implements Executor {
 
     private static final long SLICE_MILLIS = 25;
     private static volatile boolean released;
+    /** True while the server's next tick is due (set by the server worker); null outside it. */
+    private static volatile java.util.function.BooleanSupplier serverDue;
     static volatile int waiters;
 
     private final String name;
@@ -67,6 +73,11 @@ public final class WebBackgroundExecutor implements Executor {
     /** Lets held work start and switches to the in-world pacing (the server calls it once a player is in the world). */
     public static void release() { released = true; }
 
+    /** The server worker registers a check for "the next server tick is due", so background fibers can yield to it. */
+    public static void setServerDue(java.util.function.BooleanSupplier due) { serverDue = due; }
+
+    private boolean hasWork() { return running || !queue.isEmpty() || !heavy.isEmpty(); }
+
     /**
      * True while some executor other than the current thread's own has tasks queued or running, so a blocking wait on this
      * thread can still be satisfied (a fiber that waits for its own queue would wait forever).
@@ -99,7 +110,8 @@ public final class WebBackgroundExecutor implements Executor {
         long sliceBusy = 0;
         while (true) {
             try {
-                if ((queue.isEmpty() && heavy.isEmpty()) || (heldUntilRelease && !released && waiters == 0)) {
+                boolean held = heldUntilRelease && waiters == 0 && (!released || WORLDGEN.hasWork());
+                if ((queue.isEmpty() && heavy.isEmpty()) || held) {
                     Thread.sleep(heldUntilRelease ? 20 : 2);
                     sliceStart = System.currentTimeMillis();
                     sliceBusy = 0;
@@ -131,7 +143,15 @@ public final class WebBackgroundExecutor implements Executor {
                 sliceBusy += d;
                 if (now - sliceStart >= SLICE_MILLIS) {
                     int pace = waiters > 0 ? 0 : released ? paceAfterRelease : paceBeforeRelease;
-                    Thread.sleep(Math.max(1, Math.min(maxPaceSleepMillis, pace * sliceBusy)));
+                    long budget = Math.min(maxPaceSleepMillis, pace * sliceBusy);
+                    java.util.function.BooleanSupplier due = serverDue;
+                    if (!released || due == null) {
+                        Thread.sleep(Math.max(1, budget));
+                    } else {
+                        // Yield while the server has a tick due (it catches up back to back), up to the budget.
+                        long until = System.currentTimeMillis() + budget;
+                        do Thread.sleep(1); while (due.getAsBoolean() && System.currentTimeMillis() < until);
+                    }
                     sliceStart = System.currentTimeMillis();
                     sliceBusy = 0;
                 }

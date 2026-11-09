@@ -24,7 +24,9 @@ http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   const hdr = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cache-Control': 'no-store' };
   if (url === '/res-bundle') { if (!bundle) build(); res.writeHead(200, { ...hdr, 'Content-Type': 'application/octet-stream' }); return res.end(bundle); }
-  const f = path.join(root, url === '/' ? 'harness/index.html' : url);
+  // The page loads its scripts by relative path, so it must be served from /harness/, not from /.
+  if (url === '/') { res.writeHead(302, { ...hdr, Location: '/harness/index.html' }); return res.end(); }
+  const f = path.join(root, url);
   if (!f.startsWith(root) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404, hdr); return res.end('not found'); }
   res.writeHead(200, { ...hdr, 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
   fs.createReadStream(f).pipe(res);

@@ -43,6 +43,25 @@ public final class WorkerServer extends MinecraftServer {
         players.setViewDistance(VIEW_DISTANCE);
         players.setSimulationDistance(SIMULATION_DISTANCE);
         setPlayerList(players);
+        // Background fibers (world generation) yield only while the server needs the CPU, so spare CPU goes to world generation.
+        java.util.concurrent.WebBackgroundExecutor.setServerDue(this::needsCpu);
+    }
+
+    /**
+     * True while the server thread has work: a tick is due (it is not running one), or tasks are queued for it (its own, or a
+     * level's chunk-system queue: generation results, ticket updates). A tick blocked on chunk loading waits through many
+     * such hand-offs; when the worldgen fiber yielded only 1 ms per heavy task, each hand-off cost a ~1.5 s fill and the
+     * first tick after the join took 41-76 s (runs pace1-pace5).
+     */
+    private boolean needsCpu() {
+        if (paused) return false;
+        if (!inTick && net.minecraft.util.Util.getNanos() >= getNextTickTime()) return true;
+        if (getPendingTasksCount() > 0) return true;
+        for (net.minecraft.server.level.ServerLevel level : getAllLevels()) {
+            if (web.shim.access.net_minecraft_server_level_ServerChunkCache.field_get_mainThreadProcessor(level.getChunkSource())
+                .getPendingTasksCount() > 0) return true;
+        }
+        return false;
     }
 
     @Override
@@ -60,6 +79,7 @@ public final class WorkerServer extends MinecraftServer {
     /** Set from the page (pause screen open); see ServerLink.syncPause. */
     private volatile boolean clientPaused;
     private boolean paused;
+    private volatile boolean inTick;
 
     void setClientPaused(boolean clientPaused) { this.clientPaused = clientPaused; }
 
@@ -86,7 +106,12 @@ public final class WorkerServer extends MinecraftServer {
         // The player is in: deferred background work (stronghold rings) may now use spare CPU.
         java.util.concurrent.WebBackgroundExecutor.release();
         long t0 = System.currentTimeMillis();
-        super.tickServer(haveTime);
+        inTick = true;
+        try {
+            super.tickServer(haveTime);
+        } finally {
+            inTick = false;
+        }
         reportTicks(t0, System.currentTimeMillis());
         // A server that is behind runs ticks back to back without parking, and fibers are cooperative: yield once per tick
         // so world generation (WebBackgroundExecutor.worldgen) gets a slice between ticks.

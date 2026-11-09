@@ -1,9 +1,22 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>mcweb harness</title>
-<style>body{background:#111;color:#ddd;font:13px monospace;margin:1em}pre{white-space:pre-wrap}</style>
+<style>body{background:#111;color:#ddd;font:13px monospace;margin:1em}pre{white-space:pre-wrap}
+#stage{position:relative}
+#loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+  background:#000;color:#ccc;font:14px monospace;pointer-events:none;transition:opacity .4s}
+#loading.done{opacity:0}
+#loading .spin{width:36px;height:36px;border:4px solid #333;border-top-color:#8c8;border-radius:50%;animation:spin 1s linear infinite}
+#loading .bar{width:min(320px,70%);height:6px;background:#222;border-radius:3px;overflow:hidden}
+#loading .fill{height:100%;width:0;background:#8c8;transition:width .5s}
+#loading .hint{color:#777;font-size:12px}
+@keyframes spin{to{transform:rotate(360deg)}}</style>
 <h3>mcweb headless boot</h3>
+<div id="stage">
 <canvas id="screen" style="width:100%;height:60vh;display:block;background:#000"></canvas>
+<div id="loading"><div class="spin"></div><div id="ld-step">Starting...</div><div class="bar"><div class="fill" id="ld-fill"></div></div>
+<div class="hint"><span id="ld-time">0</span> s elapsed &middot; startup usually takes about 2.5 minutes</div></div>
+</div>
 <pre id="out"></pre>
 <script>Error.stackTraceLimit = 400;
 // No network for the game (auth, Realms, telemetry): fail cross-origin XHR at once, as the node harness does, instead of
@@ -19,7 +32,26 @@
 <script src="shaderxlat.js"></script>
 <script>
 const out = document.getElementById('out');
-const log = (...a) => { out.textContent += a.join(' ') + '\n'; };
+// Loading overlay: boot milestones are recognised from log lines; it fades once the game presents its first frame.
+const loading = (() => {
+  const el = document.getElementById('loading'), step = document.getElementById('ld-step'),
+    fill = document.getElementById('ld-fill'), time = document.getElementById('ld-time'), t0 = performance.now();
+  const steps = [ // [log text, label, progress %]
+    ['loading wasm', 'Starting WebGPU...', 3], ['WebGPU', 'Downloading resources...', 6],
+    ['resource bundle:', 'Downloading game code (~200 MB)...', 12], ['loaded in', 'Building data fixers...', 20],
+    ['Datafixer optimizations', 'Initialising game...', 35], ['Reloading ResourceManager', 'Loading textures, models and sounds...', 50]];
+  let best = 0, done = false;
+  const tick = () => { if (done) return; time.textContent = ((performance.now() - t0) / 1000) | 0;
+    if (mcwebHost.stats.blits > 0) { done = true; step.textContent = 'Ready'; fill.style.width = '100%'; el.classList.add('done');
+      setTimeout(() => el.remove(), 500); return; }
+    // Creep slowly towards the next milestone so the bar never looks frozen during long CPU-bound steps.
+    if (best >= 50) fill.style.width = Math.min(95, parseFloat(fill.style.width) + 0.05) + '%';
+    requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  return (line) => { if (done) return; for (const [k, label, pct] of steps)
+    if (pct > best && line.includes(k)) { best = pct; step.textContent = label; fill.style.width = pct + '%'; } };
+})();
+const log = (...a) => { const s = a.join(' '); loading(s); out.textContent += s + '\n'; };
 window.mcLog = [];
 mcwebHost.attach(document.getElementById('screen'));
 for (const k of ['log', 'warn', 'error']) {

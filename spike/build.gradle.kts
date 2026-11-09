@@ -68,6 +68,10 @@ dependencies {
     implementation(shimsDesktop.output)
 }
 
+// Sync class initializers (TeaVM patch in teavm-patch/, guard in web.shim.ClinitGuard): read by the patched AsyncMethodFinder
+// and by the build plugin, both in this JVM. Remove the line to restore TeaVM's default (every initializer may suspend).
+System.setProperty("mcweb.clinitSync", file("clinit-sync-deny.txt").absolutePath)
+
 teavm.wasmGC {
     mainClass = (findProperty("probe") as String?) ?: "web.shim.Boot"
     outputDir = layout.buildDirectory.dir(if (findProperty("probe") != null) "probe" else "web").get().asFile

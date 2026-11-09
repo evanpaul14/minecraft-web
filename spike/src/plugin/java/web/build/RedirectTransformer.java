@@ -198,8 +198,10 @@ final class RedirectTransformer implements ClassHolderTransformer {
         }
         if (cls.getName().equals("org.teavm.runtime.Fiber")) {
             redirectFiberGrowth(cls);
+            if (CLINIT_DENY != null) guardFiberSuspend(cls);
             return;
         }
+        if (isSyncClinitClass(cls.getName())) guardClinit(cls);
         if (cls.getName().startsWith(SHIM_PACKAGE) && !cls.getName().startsWith(ACCESS_PACKAGE)) {
             rewriteAccessCalls(cls, context);
             return;
@@ -242,6 +244,76 @@ final class RedirectTransformer implements ClassHolderTransformer {
                     if (insn instanceof InvokeInstruction) rewrite((InvokeInstruction) insn, program, context);
                 }
             }
+        }
+    }
+
+    // Sync class initializers (see the mcweb AsyncMethodFinder patch and web.shim.ClinitGuard). Same rule as the patch: the
+    // property names the deny-list file; build.gradle.kts sets it.
+    private static final java.util.Set<String> CLINIT_DENY = readClinitDeny();
+
+    private static java.util.Set<String> readClinitDeny() {
+        String path = System.getProperty("mcweb.clinitSync");
+        if (path == null) return null;
+        java.util.Set<String> deny = new java.util.HashSet<>();
+        try {
+            for (String line : java.nio.file.Files.readAllLines(java.nio.file.Path.of(path))) {
+                line = line.trim();
+                if (!line.isEmpty() && !line.startsWith("#")) deny.add(line);
+            }
+        } catch (java.io.IOException e) {
+            throw new RuntimeException("mcweb.clinitSync: cannot read " + path, e);
+        }
+        return deny;
+    }
+
+    private static boolean isSyncClinitClass(String className) {
+        return CLINIT_DENY != null && (className.startsWith("net.minecraft.") || className.startsWith("com.mojang."))
+            && !CLINIT_DENY.contains(className);
+    }
+
+    private static final MethodReference GUARD_ENTER = new MethodReference("web.shim.ClinitGuard", "enter",
+        ValueType.object("java.lang.String"), ValueType.VOID);
+    private static final MethodReference GUARD_EXIT = new MethodReference("web.shim.ClinitGuard", "exit", ValueType.VOID);
+    private static final MethodReference GUARD_CHECK = new MethodReference("web.shim.ClinitGuard", "check", ValueType.VOID);
+
+    /** ClinitGuard.enter(name) at the start of the class initializer, ClinitGuard.exit() before each return. */
+    private static void guardClinit(ClassHolder cls) {
+        MethodHolder clinit = cls.getMethod(new org.teavm.model.MethodDescriptor("<clinit>", ValueType.VOID));
+        if (clinit == null || clinit.getProgram() == null) return;
+        Program program = clinit.getProgram();
+        for (int b = 0; b < program.basicBlockCount(); b++) {
+            BasicBlock block = program.basicBlockAt(b);
+            if (block == null) continue;
+            List<Instruction> exits = new ArrayList<>();
+            for (Instruction insn : block) if (insn instanceof ExitInstruction) exits.add(insn);
+            for (Instruction insn : exits) {
+                InvokeInstruction exit = new InvokeInstruction();
+                exit.setType(InvocationType.SPECIAL);
+                exit.setMethod(GUARD_EXIT);
+                insn.insertPrevious(exit);
+            }
+        }
+        BasicBlock first = program.basicBlockAt(0);
+        Variable name = program.createVariable();
+        org.teavm.model.instructions.StringConstantInstruction str = new org.teavm.model.instructions.StringConstantInstruction();
+        str.setConstant(cls.getName());
+        str.setReceiver(name);
+        InvokeInstruction enter = new InvokeInstruction();
+        enter.setType(InvocationType.SPECIAL);
+        enter.setMethod(GUARD_ENTER);
+        enter.setArguments(name);
+        first.addFirst(enter);
+        first.addFirst(str);
+    }
+
+    /** ClinitGuard.check() at the start of Fiber.suspend: a suspension inside a sync class initializer fails loudly. */
+    private static void guardFiberSuspend(ClassHolder cls) {
+        for (MethodHolder method : cls.getMethods()) {
+            if (!method.getName().equals("suspend") || method.getProgram() == null) continue;
+            InvokeInstruction check = new InvokeInstruction();
+            check.setType(InvocationType.SPECIAL);
+            check.setMethod(GUARD_CHECK);
+            method.getProgram().basicBlockAt(0).addFirst(check);
         }
     }
 

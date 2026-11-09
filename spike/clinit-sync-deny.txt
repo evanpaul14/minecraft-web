@@ -1,0 +1,1 @@
+# Classes whose static initializer may suspend (see web.shim.ClinitGuard); they keep TeaVM's async treatment.
