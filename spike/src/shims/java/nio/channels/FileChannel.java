@@ -3,7 +3,7 @@ package java.nio.channels;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
-/** Web shim: channels are backed by an in-memory store keyed by path (not persistent yet; a real virtual filesystem comes later). */
+/** Web shim: channels are backed by an in-memory store keyed by path; persisted through {@link #webPersistHook}. */
 public abstract class FileChannel implements AutoCloseable {
     public static class MapMode {
         public static final MapMode READ_ONLY = new MapMode("READ_ONLY");
@@ -24,6 +24,18 @@ public abstract class FileChannel implements AutoCloseable {
     public static java.util.List<String> webMemoryFiles(String prefix) { return MemoryFileChannel.keys(prefix); }
     public static byte[] webReadMemoryFile(String key) { return MemoryFileChannel.read(key); }
     public static void webWriteMemoryFile(String key, byte[] bytes) { MemoryFileChannel.write(key, bytes); }
+    /** Web-only: drops the memory files under a prefix (deleted world, or a world the server worker reloads). */
+    public static void webDeleteMemoryFiles(String prefix) { MemoryFileChannel.deleteAll(prefix); }
+    /**
+     * Web-only persistence hook (web.shim.Persist): receives (path, contents) of a memory file written since its last hand-off,
+     * when the file is forced or closed, or on {@link #webFlushMemoryFiles()}.
+     */
+    public static java.util.function.BiConsumer<String, byte[]> webPersistHook;
+    public static void webFlushMemoryFiles() { MemoryFileChannel.flushAll(); }
+    /** Web-only: size of a memory file, or -1 when there is none (web.shim.java_nio_file_Files). */
+    public static long webMemoryFileSize(String key) { return MemoryFileChannel.size(key); }
+    /** Web-only: removes one memory file; true if it existed. */
+    public static boolean webDeleteMemoryFile(String key) { return MemoryFileChannel.delete(key); }
 
     public abstract int read(ByteBuffer dst) throws IOException;
     public abstract int write(ByteBuffer src) throws IOException;

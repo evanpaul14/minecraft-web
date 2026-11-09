@@ -10,7 +10,14 @@ import java.util.Map;
 
 /** Web shim: in-memory file contents shared by every channel opened on the same path. Locks always succeed. */
 final class MemoryFileChannel extends FileChannel {
-    private static final class Data { byte[] buf = new byte[0]; int size; }
+    private static final class Data {
+        final String key;
+        byte[] buf = new byte[0];
+        int size;
+        /** Written since the last hand-off to the persistence hook. */
+        boolean dirty;
+        Data(String key) { this.key = key; }
+    }
     private static final Map<String, Data> FILES = new HashMap<>();
 
     private final Data data;
@@ -29,13 +36,14 @@ final class MemoryFileChannel extends FileChannel {
             else if (o == StandardOpenOption.APPEND) append = true;
         }
         Data d = FILES.get(key);
-        if (d != null && createNew) throw new IOException("file exists: " + key);
+        if (d != null && createNew) throw new java.nio.file.FileAlreadyExistsException(key);
         if (d == null) {
-            if (!create && !createNew) throw new IOException("no such file: " + key);
-            d = new Data();
+            if (!create && !createNew) throw new java.nio.file.NoSuchFileException(key); // DirectoryLock.isLocked relies on the type
+            d = new Data(key);
+            d.dirty = true;
             FILES.put(key, d);
         }
-        if (truncate) d.size = 0;
+        if (truncate && d.size != 0) { d.size = 0; d.dirty = true; }
         return new MemoryFileChannel(d, append);
     }
 
@@ -55,13 +63,14 @@ final class MemoryFileChannel extends FileChannel {
         if (position > data.size) Arrays.fill(data.buf, data.size, (int) position, (byte) 0);
         src.get(data.buf, (int) position, n);
         data.size = Math.max(data.size, (int) position + n);
+        if (n > 0) data.dirty = true;
         return n;
     }
     public long position() { return pos; }
     public FileChannel position(long p) { pos = p; return this; }
     public long size() { return data.size; }
-    public FileChannel truncate(long s) { if (s < data.size) data.size = (int) s; if (pos > s) pos = s; return this; }
-    public void force(boolean metaData) {}
+    public FileChannel truncate(long s) { if (s < data.size) { data.size = (int) s; data.dirty = true; } if (pos > s) pos = s; return this; }
+    public void force(boolean metaData) { handOff(data); }
     public ByteBuffer map(MapMode mode, long position, long size) throws IOException { throw new UnsupportedOperationException("FileChannel.map"); }
     public long transferTo(long position, long count, WritableByteChannel target) throws IOException {
         int n = (int) Math.max(0, Math.min(count, data.size - position));
@@ -76,7 +85,7 @@ final class MemoryFileChannel extends FileChannel {
     public FileLock tryLock() { return new MemLock(); }
     public FileLock lock(long position, long size, boolean shared) { return new MemLock(); }
     public FileLock tryLock(long position, long size, boolean shared) { return new MemLock(); }
-    public void close() { open = false; }
+    public void close() { if (open) { open = false; handOff(data); } }
     public boolean isOpen() { return open; }
 
     static java.util.List<String> keys(String prefix) {
@@ -85,5 +94,15 @@ final class MemoryFileChannel extends FileChannel {
         return out;
     }
     static byte[] read(String key) { Data d = FILES.get(key); return d == null ? null : Arrays.copyOf(d.buf, d.size); }
-    static void write(String key, byte[] bytes) { Data d = new Data(); d.buf = bytes.clone(); d.size = bytes.length; FILES.put(key, d); }
+    static void write(String key, byte[] bytes) { Data d = new Data(key); d.buf = bytes.clone(); d.size = bytes.length; FILES.put(key, d); }
+    static long size(String key) { Data d = FILES.get(key); return d == null ? -1 : d.size; }
+    static boolean delete(String key) { return FILES.remove(key) != null; }
+    static void deleteAll(String prefix) { FILES.keySet().removeIf(k -> k.startsWith(prefix)); }
+    static void flushAll() { for (Data d : FILES.values()) handOff(d); }
+    private static void handOff(Data d) {
+        java.util.function.BiConsumer<String, byte[]> hook = webPersistHook;
+        if (!d.dirty || hook == null) return;
+        d.dirty = false;
+        hook.accept(d.key, Arrays.copyOf(d.buf, d.size));
+    }
 }

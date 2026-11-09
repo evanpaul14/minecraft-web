@@ -33,6 +33,7 @@ public final class net_minecraft_client_Minecraft {
      */
     public static boolean override_hasSingleplayerServer(Minecraft self) {
         if (self.getSingleplayerServer() != null) return true;
+        ServerLink.pollWorkerFiles();
         boolean worker = ServerLink.inWorkerWorld(self);
         ServerLink.syncPause(self, worker);
         return worker;

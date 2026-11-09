@@ -29,6 +29,7 @@
 <script src="teavm-runtime.js"></script>
 <script src="web-host.js"></script>
 <script src="res-bundle.js"></script>
+<script src="persist.js"></script>
 <script src="shaderxlat.js"></script>
 <script>
 const out = document.getElementById('out');
@@ -72,6 +73,10 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   const bundle = await (await fetch('/res-bundle')).arrayBuffer();
   log('resource bundle:', mcwebInstallBundle(bundle), 'files');
   mcwebShaderXlatInit(await (await fetch('shaderxlat.wasm')).arrayBuffer());
+  // Saved worlds and options (IndexedDB, see persist.js): the game reads files synchronously, so load them before it starts.
+  // Region files stay in IndexedDB; the server worker loads them when a world opens.
+  try { mcwebPersist.preloaded = await mcwebPersist.load('vfs:'); log('persist: loaded', mcwebPersist.preloaded.length, 'saved files'); }
+  catch (e) { log('persist: cannot open IndexedDB:', e && (e.message || e)); }
   // Compile once; the server worker (singleplayer server, see server-worker.js) instantiates the same module.
   const module = await WebAssembly.compileStreaming(fetch('/build/web/wasm-gc/mcweb-spike.wasm'), { builtins: ['js-string'] });
   const worker = new Worker('server-worker.js');

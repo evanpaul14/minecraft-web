@@ -18,3 +18,17 @@ cp "$JAR" "$REPO/teavm-core-$VER.jar"
 (cd "$OUT" && jar uf "../teavm-repo/org/teavm/teavm-core/$VER/teavm-core-$VER.jar" org/teavm/backend/wasm/vtable/*.class org/teavm/backend/wasm/generate/classes/WasmGCClassGenerator*.class org/teavm/backend/wasm/transformation/CoroutineTransformation*.class org/teavm/model/util/AsyncMethodFinder*.class)
 awk -v v="$VER" 'NR==12 && /<version>/ {sub(/0\.16\.0/, v)} {print}' "$POM" > "$REPO/teavm-core-$VER.pom"
 echo "patched teavm-core written to build/teavm-repo ($VER)"
+
+# teavm-classlib patches (as 0.16.0-mcweb; build.gradle.kts swaps it in for every configuration):
+# - TSortedStreamImpl.estimateSize: sorted().toList()/toArray() over a sized source overflowed its array.
+CJAR=$(find "$G/org.teavm/teavm-classlib/0.16.0" -name 'teavm-classlib-0.16.0.jar' | head -1)
+CPOM=$(find "$G/org.teavm/teavm-classlib/0.16.0" -name 'teavm-classlib-0.16.0.pom' | head -1)
+CREPO=build/teavm-repo/org/teavm/teavm-classlib/$VER
+COUT=build/teavm-patch-classlib-classes
+mkdir -p "$CREPO" "$COUT"
+javac -nowarn --release 17 -cp "$CJAR:$CP" -d "$COUT" teavm-patch/src/org/teavm/classlib/java/util/stream/impl/TSortedStreamImpl.java
+cp "$CJAR" "$CREPO/teavm-classlib-$VER.jar"
+(cd "$COUT" && jar uf "../teavm-repo/org/teavm/teavm-classlib/$VER/teavm-classlib-$VER.jar" org/teavm/classlib/java/util/stream/impl/TSortedStreamImpl*.class)
+# Version of the artifact itself only (the first <version> after <artifactId>teavm-classlib); dependencies stay on 0.16.0.
+awk -v v="$VER" '/<artifactId>teavm-classlib<\/artifactId>/ {f=1} f && /<version>/ {sub(/0\.16\.0/, v); f=0} {print}' "$CPOM" > "$CREPO/teavm-classlib-$VER.pom"
+echo "patched teavm-classlib written to build/teavm-repo ($VER)"

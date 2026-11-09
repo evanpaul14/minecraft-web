@@ -33,3 +33,9 @@ The fix adds `itf.cls.hasModifier(INTERFACE)` to the two acceptance checks. The 
   enter/exit; `Fiber.suspend` fails loudly inside one); a deny-list line `pkg.Class` (initializer) or `pkg.Class.method`
   restores TeaVM's treatment. `MCWEB_ASYNC_REPORT=<file>` and `MCWEB_ASYNC_WHY=<substr,...>` write the async roots and the
   call chain that made a method async.
+
+## teavm-classlib patches (also built by `tools/build-teavm-patch.sh`, as `teavm-classlib` `0.16.0-mcweb`)
+- `TSortedStreamImpl.estimateSize`: returned the estimate of the source it had already drained into its array (0 for a sized
+  collection), so `toArray()`/`toList()` allocated a too-small array and threw `ArrayIndexOutOfBoundsException` (any
+  `sorted().toList()`, e.g. `LevelStorageSource.loadLevelSummaries`). Now returns the elements left in the sorted array.
+  `build.gradle.kts` substitutes the version in every configuration (`configurations.all`).

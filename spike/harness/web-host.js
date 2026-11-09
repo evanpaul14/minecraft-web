@@ -419,6 +419,8 @@
     setRelativeMouse(on) {
       host.wantRelative = on;
       if (host.headless) return;
+      // The game released the mouse (pause screen opened after a lost pointer lock): it is safe to report focus again.
+      if (!on && host.ensureFocus) host.ensureFocus();
       if (on) { const p = host.canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); }
       else if (document.pointerLockElement === host.canvas) document.exitPointerLock();
     },
@@ -467,19 +469,30 @@
           host.push({ t: 519, i1: Math.round(host.width * host.dpr), i2: Math.round(host.height * host.dpr) });
         }
       }).observe(canvas);
-      window.addEventListener('focus', () => host.push({ t: 526 }));
+      // The game's idea of window focus. While it thinks the window is inactive it drops clicks and refuses to grab the
+      // mouse, so every unfocus we report must be followed by a focus once the user interacts again.
+      let gameFocused = false;
+      const focusGame = () => { if (!gameFocused) { gameFocused = true; host.push({ t: 526 }); } };
+      const unfocusGame = () => { if (gameFocused) { gameFocused = false; host.push({ t: 527 }); } };
+      host.ensureFocus = () => { if (document.hasFocus()) focusGame(); };
+      window.addEventListener('focus', focusGame);
       // The page can already be focused before this listener exists (headless Chrome), and the game starts with the
       // window inactive until it sees a focus event, which drops every click.
-      if (document.hasFocus()) host.push({ t: 526 });
+      if (document.hasFocus()) focusGame();
       window.addEventListener('blur', () => {
         host.held.clear(); host.heldCodes.clear(); host.mods = 0;
-        host.push({ t: 527 });
+        unfocusGame();
       });
       document.addEventListener('fullscreenchange', () =>
         host.push({ t: document.fullscreenElement ? 535 : 536 }));
       document.addEventListener('pointerlockchange', () => {
         // Losing the lock behind the game's back (Esc in the browser) must look like an unfocus so it opens the pause menu.
-        if (host.wantRelative && document.pointerLockElement !== canvas) host.push({ t: 527 });
+        // The browser window keeps its focus, so no 'focus' event follows. The game pauses only after 500 ms unfocused,
+        // so focus is reported again when it releases the mouse (setRelativeMouse(false)) or on the next click/key.
+        if (host.wantRelative && document.pointerLockElement !== canvas) {
+          host.held.clear(); host.heldCodes.clear(); host.mods = 0;
+          unfocusGame();
+        }
       });
       canvas.addEventListener('mouseenter', () => host.push({ t: 524 }));
       canvas.addEventListener('mouseleave', () => host.push({ t: 525 }));
@@ -488,6 +501,7 @@
       const onKey = (down) => (ev) => {
         const k = KEYS[ev.code];
         if (!k) return;
+        host.ensureFocus();
         if (down) { host.held.add(k[0]); host.heldCodes.add(ev.code); } else { host.held.delete(k[0]); host.heldCodes.delete(ev.code); }
         host.computeMods(ev);
         host.push({ t: down ? 768 : 769, i1: k[0], i2: k[1], i3: ev.repeat ? 1 : 0, f1: host.mods });
@@ -510,6 +524,7 @@
       });
       const onButton = (down) => (ev) => {
         canvas.focus();
+        if (down) host.ensureFocus();
         if (down && host.wantRelative && document.pointerLockElement !== canvas) canvas.requestPointerLock();
         host.computeMods(ev);
         host.push({ t: down ? 1025 : 1026, i1: ev.button + 1, f1: host.mouseX, f2: host.mouseY });

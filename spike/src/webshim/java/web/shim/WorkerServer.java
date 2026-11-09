@@ -76,6 +76,14 @@ public final class WorkerServer extends MinecraftServer {
         return true;
     }
 
+    /** Autosave, pause and stop saves do not force region files (flush=false); persist what they wrote (see {@link Persist}). */
+    @Override
+    public boolean saveEverything(boolean suppressLog, boolean flush, boolean force) {
+        boolean ok = super.saveEverything(suppressLog, flush, force);
+        Persist.flushChannels();
+        return ok;
+    }
+
     /** Set from the page (pause screen open); see ServerLink.syncPause. */
     private volatile boolean clientPaused;
     private boolean paused;

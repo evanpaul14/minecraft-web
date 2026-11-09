@@ -8,3 +8,5 @@ spike/run*.log
 spike/probe*.log
 spike/harness/shaderxlat.wasm
 spike/tools/shaderxlat/target/
+spike/*.dom
+spike/serve.log

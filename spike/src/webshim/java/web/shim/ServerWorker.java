@@ -7,8 +7,6 @@ import com.mojang.authlib.services.MinecraftServicesDiscoveryService;
 import com.mojang.serialization.Dynamic;
 import java.io.File;
 import java.net.Proxy;
-import java.nio.channels.FileChannel;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.UUID;
@@ -55,18 +53,25 @@ public final class ServerWorker {
 
         MinecraftServer server = null;
         int serverGen = -1;
+        long lastFlush = System.currentTimeMillis();
         while (true) {
             WebNet.Msg m = WebNet.pollControl();
             if (m == null) {
-                if (server != null && server.isShutdown()) { server = null; status("stopped", null); }
+                if (server != null && server.isShutdown()) { Persist.flushChannels(); server = null; status("stopped", null); }
+                // Chunk writes can land after saveEverything returns (IO worker): push dirty region files now and then.
+                long now = System.currentTimeMillis();
+                if (now - lastFlush > 10_000) { lastFlush = now; Persist.flushChannels(); }
                 Thread.sleep(20);
                 continue;
             }
-            if ("file".equals(m.getT())) { writeFile(m.getP(), m.getB().copyToJavaArray()); continue; }
+            if ("file".equals(m.getT())) { Persist.apply(m.getP(), m.getB().copyToJavaArray()); continue; }
             JsonObject ctl = JsonParser.parseString(m.getJ()).getAsJsonObject();
             String type = ctl.get("type").getAsString();
             if ("pause".equals(type)) {
                 if (server instanceof WorkerServer ws && ctl.get("gen").getAsInt() == serverGen) ws.setClientPaused(ctl.get("paused").getAsBoolean());
+            } else if ("begin".equals(type)) {
+                // Files of this world follow: first its saved files from IndexedDB, then the page's (server-worker.js).
+                Persist.wipe(ctl.get("root").getAsString());
             } else if ("stop".equals(type)) {
                 if (server != null) server.halt(false);
             } else if ("start".equals(type)) {
@@ -93,13 +98,6 @@ public final class ServerWorker {
         o.addProperty("state", state);
         if (detail != null) o.addProperty("detail", detail);
         WebNet.sendControl(o.toString());
-    }
-
-    private static void writeFile(String spec, byte[] bytes) throws java.io.IOException {
-        if (spec.startsWith("chan:")) { FileChannel.webWriteMemoryFile(spec.substring(5), bytes); return; }
-        Path p = Path.of(spec.substring(4));
-        Files.createDirectories(p.getParent());
-        Files.write(p, bytes);
     }
 
     private static MinecraftServer start(JsonObject ctl, Services services) throws Exception {

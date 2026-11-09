@@ -8,10 +8,14 @@ public final class Boot {
     private Boot() {}
 
     public static void main(String[] args) throws Exception {
+        boolean server = args.length > 0 && "--mcweb-server".equals(args[0]);
+        // Before anything touches the file system: worlds and options persist in IndexedDB (harness/persist.js).
+        Persist.install(server);
+        if (!server) Persist.restore();
         // Netty's default "adaptive" allocator (built in ByteBufUtil.<clinit>) needs its MPSC recycler queues, which the web
         // build replaces with ConcurrentLinkedQueue (ClassCastException). Packets to and from the worker use plain heap buffers.
         System.setProperty("io.netty.allocator.type", "unpooled");
-        if (args.length > 0 && "--mcweb-server".equals(args[0])) {
+        if (server) {
             ServerWorker.main(java.util.Arrays.copyOfRange(args, 1, args.length));
         } else {
             net.minecraft.client.main.Main.main(args);

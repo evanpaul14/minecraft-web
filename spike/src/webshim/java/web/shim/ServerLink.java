@@ -38,6 +38,21 @@ public final class ServerLink {
         return listener != null && listener.getConnection() instanceof WorkerConnection;
     }
 
+    /** Applies the files the worker saved (level.dat, playerdata, ...; see {@link Persist}) to the page's file system. */
+    static void pollWorkerFiles() {
+        if (!WebNet.available()) return;
+        for (int i = 0; i < 256; i++) {
+            WebNet.Msg m = WebNet.pollControl();
+            if (m == null) return;
+            if (!"file".equals(m.getT())) continue;
+            try {
+                Persist.apply(m.getP(), m.getB().copyToJavaArray());
+            } catch (Throwable t) {
+                System.out.println("[persist] cannot apply " + m.getP() + " from the worker: " + t);
+            }
+        }
+    }
+
     /** Tells the worker when the client enters or leaves a pausing screen; its server then pauses as IntegratedServer does. */
     static void syncPause(Minecraft mc, boolean inWorkerWorld) {
         boolean pause = inWorkerWorld && mc.gui.isPausing();
@@ -65,6 +80,12 @@ public final class ServerLink {
             // The integrated server would write these from memory on its first save; the worker reads them from disk.
             LevelStorageSource.writeWorldGenSettings(worldStem.registries().compositeAccess(), root, worldStem.worldDataAndGenSettings().genSettings());
             if (gameRules.isPresent()) LevelStorageSource.writeGameRules(data, root, gameRules.get());
+            // The worker drops whatever it holds of this world and loads its saved region files from IndexedDB (server-worker.js)
+            // before the page's files, which are the current ones for everything else.
+            JsonObject begin = new JsonObject();
+            begin.addProperty("type", "begin");
+            begin.addProperty("root", root.toString());
+            WebNet.sendControl(begin.toString());
             int files = sendTree(root);
             System.out.println("[link] sent " + files + " world files of " + root + " to the server worker");
 

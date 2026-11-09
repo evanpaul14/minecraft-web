@@ -12,7 +12,12 @@ plugins {
     id("org.teavm") version "0.16.0"
 }
 
-repositories { mavenCentral() }
+repositories { maven { url = uri(file("build/teavm-repo")) }; mavenCentral() }
+
+// Patched class library (teavm-patch/, built by tools/build-teavm-patch.sh), e.g. TSortedStreamImpl.estimateSize.
+configurations.all {
+    resolutionStrategy.eachDependency { if (requested.group == "org.teavm" && requested.name == "teavm-classlib") useVersion("0.16.0-mcweb") }
+}
 
 // log4j-core / log4j-slf4j2-impl are replaced by a tiny slf4j provider (web.shim.log): the core pulls in
 // JNDI, SSL, JMX, scripting, Disruptor and OSGi, none of which exist in a browser.
@@ -57,6 +62,7 @@ dependencies {
     "webshimCompileOnly"(files(gameCp))
     "webshimCompileOnly"("org.teavm:teavm-jso-apis:0.16.0")
     "webshimCompileOnly"("org.teavm:teavm-jso:0.16.0")
+    "webshimCompileOnly"("org.teavm:teavm-core:0.16.0") // org.teavm.runtime.fs (web.shim.PersistentFileSystem)
     implementation(plugin.output)
     implementation(webshim.output)
     implementation(files(gameCp))

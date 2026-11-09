@@ -6,9 +6,12 @@ const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 try { require('child_process').execSync('pkill -f remote-debugging-port=9333'); } catch {} // a stale Chrome on the port would silently host the run
 // Each run gets a throwaway Chrome profile (100+ MB). Sweep leftovers from crashed runs first, and always remove ours on exit,
 // otherwise they pile up in $TMPDIR until the disk is full.
+// PROFILE=dir keeps a named profile instead (IndexedDB worlds survive between runs; delete the dir yourself when done).
 for (const d of fs.readdirSync(os.tmpdir())) if (d.startsWith('mcweb-')) fs.rmSync(path.join(os.tmpdir(), d), { recursive: true, force: true });
-const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcweb-'));
-const cleanup = () => { try { require('child_process').execSync('pkill -f remote-debugging-port=9333'); } catch {} try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {} };
+const keepProfile = !!process.env.PROFILE;
+const profileDir = keepProfile ? path.resolve(process.env.PROFILE) : fs.mkdtempSync(path.join(os.tmpdir(), 'mcweb-'));
+if (keepProfile) fs.mkdirSync(profileDir, { recursive: true });
+const cleanup = () => { try { require('child_process').execSync('pkill -f remote-debugging-port=9333'); } catch {} if (!keepProfile) try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {} };
 process.on('exit', cleanup);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(1));
 process.on('uncaughtException', e => { console.error(e); process.exit(1); });
@@ -103,6 +106,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   if (waitFor.length > clickIdx) { const end = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]); if (end) fs.writeFileSync(prefix + '-end.png', Buffer.from(end.data, 'base64')); } // end-state screenshot
   // POST="key=Escape;wait=re;sleep=5;..." steps after the end state: key presses (CDP key events), waits for a log line (up to
   // CLICK_WAIT secs, searching only lines logged after the step starts) and plain sleeps. Each step is logged as 'POST ...'.
+  // Also: click=x,y (mouse click), shot=name (screenshot <prefix>-<name>.png), eval=expr (logged as 'EVAL: <json>').
+  // Steps are separated by ';', so an eval expression cannot contain one.
   // A wait also sees lines logged since the previous step started (a reply to a key press can arrive before the wait begins).
   const keyCodes = { Escape: 27, Enter: 13, Tab: 9, Space: 32 };
   let prevFrom = lines.length;
@@ -115,6 +120,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (k === 'key') { const code = keyCodes[v] || v.toUpperCase().charCodeAt(0);
       for (const type of ['keyDown', 'keyUp']) { await send('Input.dispatchKeyEvent', { type, key: v, code: v.length === 1 ? 'Key' + v.toUpperCase() : v, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }); await sleep(80); } }
     else if (k === 'sleep') await sleep(+v * 1000);
+    else if (k === 'click') { const [x, y] = v.split(',').map(Number);
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(300);
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }); await sleep(100);
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); }
+    else if (k === 'shot') { const r = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]);
+      if (r) fs.writeFileSync(`${prefix}-${v}.png`, Buffer.from(r.data, 'base64')); else lines.push('NOTE: screenshot timed out'); }
+    else if (k === 'eval') { const r = await Promise.race([send('Runtime.evaluate', { expression: v, awaitPromise: true, returnByValue: true }), sleep(20000).then(() => null)]);
+      lines.push('EVAL: ' + (r ? JSON.stringify(r.result && (r.result.value ?? r.result.description)) : 'timed out')); }
     flush();
   }
   if (+process.env.SAMPLE) { sampling = true; for (let i = 0; i < +process.env.SAMPLE; i++) { await send('Debugger.pause'); await sleep(700 + (i * 137) % 500); } sampling = false; await sleep(500); } // SAMPLE=n: n stack samples at varying intervals ('SAMPLE' lines), to see which fibers are running
