@@ -85,7 +85,30 @@ public final class WorkerServer extends MinecraftServer {
         }
         // The player is in: deferred background work (stronghold rings) may now use spare CPU.
         java.util.concurrent.WebBackgroundExecutor.release();
+        long t0 = System.currentTimeMillis();
         super.tickServer(haveTime);
+        reportTicks(t0, System.currentTimeMillis());
+        // A server that is behind runs ticks back to back without parking, and fibers are cooperative: yield once per tick
+        // so world generation (WebBackgroundExecutor.worldgen) gets a slice between ticks.
+        try { Thread.sleep(1); } catch (InterruptedException e) { /* cooperative runtime */ }
+    }
+
+    private long statsStart;
+    private int statsTicks;
+    private long statsTickMillis;
+
+    /** Every 10 s: ticks per second, mean tick time, chunks loaded in the overworld (to compare world generation strategies). */
+    private void reportTicks(long t0, long t1) {
+        if (statsStart == 0) statsStart = t0;
+        statsTicks++;
+        statsTickMillis += t1 - t0;
+        long span = t1 - statsStart;
+        if (span < 10_000) return;
+        System.out.println("[tps] " + String.format("%.1f", statsTicks * 1000.0 / span) + " tps, tick " + (statsTickMillis / statsTicks)
+            + " ms, loaded chunks " + overworld().getChunkSource().getLoadedChunksCount());
+        statsStart = t1;
+        statsTicks = 0;
+        statsTickMillis = 0;
     }
 
     @Override public LevelBasedPermissionSet operatorUserPermissions() { return LevelBasedPermissionSet.GAMEMASTER; }

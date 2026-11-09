@@ -158,10 +158,13 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
      * Waits for a result that WebBackgroundExecutor may still produce (non-main threads only: the main thread is the page's
      * render loop). Any other incomplete future still throws, as nothing could ever complete it while this fiber waits.
      */
+    private static int backgroundWaits;
+
     private void awaitBackground() {
         if (done || !WebBackgroundExecutor.busy() || "main".equals(Thread.currentThread().getName())) return;
         WebBackgroundExecutor.waiters++;
-        System.out.println("[bg] " + Thread.currentThread().getName() + " waits for a background result");
+        if (backgroundWaits++ % 100 == 0)
+            System.out.println("[bg] " + Thread.currentThread().getName() + " waits for a background result (" + backgroundWaits + " waits)");
         try {
             while (!done && WebBackgroundExecutor.busy()) Thread.sleep(1);
         } catch (InterruptedException e) {
