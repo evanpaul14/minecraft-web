@@ -93,7 +93,9 @@ public final class Persist {
                 FileChannel.webWriteMemoryFile(spec.substring(5), bytes);
             } else if (spec.startsWith("vfs:")) {
                 Path p = Path.of(spec.substring(4));
-                Files.createDirectories(p.getParent());
+                // TeaVM's createDirectories throws FileAlreadyExistsException for the game root itself (/game), which broke
+                // restoring files directly under it (servers.dat).
+                try { Files.createDirectories(p.getParent()); } catch (java.nio.file.FileAlreadyExistsException ignored) {}
                 Files.write(p, bytes);
             } else if (spec.startsWith("del:")) {
                 Files.deleteIfExists(Path.of(spec.substring(4)));

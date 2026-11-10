@@ -16,7 +16,6 @@ empty io.netty.util.internal.PlatformDependent0.<clinit>
 empty io.netty.util.internal.PlatformDependent.<clinit>
 
 # --- Networking: replaced by a WebSocket transport in Phase 6 ---
-throw net.minecraft.network.Connection.connect
 throw net.minecraft.util.HttpUtil.getAvailablePort
 throw net.minecraft.util.HttpUtil.isPortAvailable
 throw net.minecraft.util.HttpUtil.downloadFile
@@ -75,6 +74,8 @@ kill org.apache.logging.log4j.util.ServiceLoaderUtil$ServiceLoaderSpliterator
 throw com.ibm.icu.impl.ICUBinary.mapFile
 
 # --- Socket-based helpers and netty socket configs ---
+# The server list's fallback ping for pre-1.7 servers opens a raw Netty socket; there is none (the entry keeps its 'can't connect' status)
+empty net.minecraft.client.multiplayer.ServerStatusPinger.pingLegacyServer
 throw io.netty.channel.socket.DefaultSocketChannelConfig
 throw io.netty.channel.socket.DefaultServerSocketChannelConfig
 throw net.minecraft.server.chase.ChaseServer

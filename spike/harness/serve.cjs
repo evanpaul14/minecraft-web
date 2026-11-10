@@ -21,7 +21,7 @@ function build() {
   console.log('bundle:', entries.length, 'files,', (bundle.length / 1e6).toFixed(1), 'MB');
 }
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.cjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   const hdr = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cache-Control': 'no-store' };
   if (url === '/res-bundle') { if (!bundle) build(); res.writeHead(200, { ...hdr, 'Content-Type': 'application/octet-stream' }); return res.end(bundle); }
@@ -45,4 +45,8 @@ http.createServer((req, res) => {
   if (!f.startsWith(root) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404, hdr); return res.end('not found'); }
   res.writeHead(200, { ...hdr, 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
   fs.createReadStream(f).pipe(res);
-}).listen(+process.argv[2] || 8080, () => console.log('http://localhost:' + (+process.argv[2] || 8080) + '/'));
+});
+// Multiplayer: ws://<this server>/mc-proxy?host=H&port=P relays to a TCP game server (tools/ws-proxy.cjs).
+const { handleUpgrade } = require('../tools/ws-proxy.cjs');
+server.on('upgrade', (req, sock) => { if (!handleUpgrade(req, sock)) sock.destroy(); });
+server.listen(+process.argv[2] || 8080, () => console.log('http://localhost:' + (+process.argv[2] || 8080) + '/'));
