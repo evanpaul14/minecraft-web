@@ -197,6 +197,7 @@ final class RedirectTransformer implements ClassHolderTransformer {
             return;
         }
         if (cls.getName().equals("org.teavm.runtime.Fiber")) {
+            if (System.getProperty("mcweb.jspi") != null) enableJspi(cls, context);
             redirectFiberGrowth(cls);
             if (CLINIT_DENY != null) guardFiberSuspend(cls);
             return;
@@ -361,6 +362,14 @@ final class RedirectTransformer implements ClassHolderTransformer {
         enter.setArguments(name);
         first.addFirst(enter);
         first.addFirst(str);
+    }
+
+    /** -Pjspi: the patched Fiber.jspiMode() returns true (see teavm-patch Fiber.java). */
+    private static void enableJspi(ClassHolder cls, ClassHolderTransformerContext context) {
+        MethodHolder mode = cls.getMethod(new org.teavm.model.MethodDescriptor("jspiMode", ValueType.BOOLEAN));
+        if (mode == null) throw new IllegalStateException("-Pjspi needs the patched org.teavm.runtime.Fiber (tools/build-teavm-patch.sh)");
+        org.teavm.model.emit.ProgramEmitter pe = org.teavm.model.emit.ProgramEmitter.create(mode, context.getHierarchy());
+        pe.constant(1).returnValue();
     }
 
     /** ClinitGuard.check() at the start of Fiber.suspend: a suspension inside a sync class initializer fails loudly. */

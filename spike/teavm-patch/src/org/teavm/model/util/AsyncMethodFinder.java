@@ -147,6 +147,13 @@ public class AsyncMethodFinder {
 
     public void find(ListableClassReaderSource classSource) {
         this.classSource = classSource;
+        // mcweb JSPI mode (system property mcweb.jspi, set by build.gradle.kts -Pjspi): blocking calls suspend the real wasm
+        // stack (WebAssembly.Suspending / promising, see org.teavm.runtime.Fiber), so no method needs the coroutine
+        // transformation: the async set stays empty.
+        if (System.getProperty("mcweb.jspi") != null) {
+            System.err.println("[mcweb] JSPI mode: 0 async methods (no coroutine transformation)");
+            return;
+        }
         hasAsyncMethods = findAsyncMethods();
         for (String clsName : classSource.getClassNames()) {
             ClassReader cls = classSource.get(clsName);

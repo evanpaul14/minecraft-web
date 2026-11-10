@@ -56,6 +56,7 @@
     consoleImports(imports);
     coreImports(imports, context);
     asyncImports(imports);
+    jspiImports(imports, context);
     jsoImports(imports, context, stringBuiltins);
     imports.teavmMath = Math;
     return {
@@ -386,6 +387,27 @@
       },
       kill(id) {
         clearTimeout(id);
+      }
+    };
+  }
+  // mcweb: fibers on JSPI stacks (builds with -Pjspi; see spike/teavm-patch/src/org/teavm/runtime/Fiber.java). Always
+  // provided: the patched Fiber imports these in every build, coroutine builds just never call them.
+  function jspiImports(imports, context) {
+    const hasJspi = typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function";
+    const waiters = new Map();
+    let run = null;
+    imports.mcwebJspi = {
+      // Runs exports.mcweb_fiberRun on a new suspendable stack; returns when the fiber finishes or first parks.
+      spawn() {
+        if (!hasJspi) throw new Error("this build needs WebAssembly JSPI (WebAssembly.Suspending / promising)");
+        if (run === null) run = WebAssembly.promising(context.exports.mcweb_fiberRun);
+        run().catch((e) => console.error("[jspi] fiber ended with an exception", e));
+      },
+      wait: hasJspi ? new WebAssembly.Suspending((id) => new Promise((resolve) => waiters.set(id, resolve)))
+                    : () => { throw new Error("JSPI unavailable"); },
+      wake(id) {
+        const resolve = waiters.get(id);
+        if (resolve !== undefined) { waiters.delete(id); resolve(); }
       }
     };
   }

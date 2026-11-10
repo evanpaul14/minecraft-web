@@ -43,3 +43,19 @@ The fix adds `itf.cls.hasModifier(INTERFACE)` to the two acceptance checks. The 
   the hash table into a dense array and the varargs one filled it to 100%, so `contains`/`get` scanned every element on a miss
   (and an empty `NEtriesMap.get` divided by zero). Now a dense element array for iteration plus an open-addressing index
   (power-of-two size, at most half full, `1 + position`, 0 = empty). Checked by the probe `web.probe.CollProbe`.
+
+## JSPI mode (`-Pjspi`, experimental; iteration 52)
+Blocking calls suspend the real wasm stack through WebAssembly JSPI instead of TeaVM's coroutine transformation.
+- `AsyncMethodFinder.find` returns no async methods when the system property `mcweb.jspi` is set (by `build.gradle.kts`
+  for `-Pjspi`, which also drops `mcweb.clinitSync`): no method gets the save/restore code.
+- `org.teavm.runtime.Fiber` (teavm-core, now also swapped into the project classpath): `jspiMode()` is `false` in the jar and
+  rewritten to `true` by `web.build.RedirectTransformer` under `-Pjspi`. `start` enters the exported `mcweb_fiberRun` on a
+  new stack (import `mcwebJspi.spawn` -> `WebAssembly.promising`); `suspend` runs the `AsyncCall` and, unless it completed
+  synchronously, parks in `mcwebJspi.wait` (a `WebAssembly.Suspending` import) until the callback calls `mcwebJspi.wake`.
+  JS glue: `jspiImports` in `harness/teavm-runtime.js` (always present; coroutine builds never call it).
+- `TObject.monitorEnterSync/monitorExitSync` (teavm-classlib): with no async methods every `synchronized` compiles to the
+  sync variants, which threw on contention; in JSPI mode they call the blocking `monitorEnter/monitorExit`.
+- Stack: JSPI stacks default to 984 KB (as does Chrome's main stack). `--stack-size=N --experimental-wasm-growable-stacks`
+  (V8 flags; `JSFLAGS=` in `tools/cdp-run.cjs`) let them grow: probe recursion 256k deep passes.
+- Probe `web.probe.JspiProbe` (sleep, threads/join, wait/notify, contended monitor, interrupt, recursion, fib cost):
+  identical results in both modes; a may-suspend recursive fib runs at plain speed under JSPI (6 ms vs 13 ms, sync 5 ms).

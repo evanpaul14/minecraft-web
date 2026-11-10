@@ -16,7 +16,8 @@ repositories { maven { url = uri(file("build/teavm-repo")) }; mavenCentral() }
 
 // Patched class library (teavm-patch/, built by tools/build-teavm-patch.sh), e.g. TSortedStreamImpl.estimateSize.
 configurations.all {
-    resolutionStrategy.eachDependency { if (requested.group == "org.teavm" && requested.name == "teavm-classlib") useVersion("0.16.0-mcweb") }
+    // teavm-core too: its org.teavm.runtime classes (the patched Fiber) are compiled into the module from this classpath.
+    resolutionStrategy.eachDependency { if (requested.group == "org.teavm" && (requested.name == "teavm-classlib" || requested.name == "teavm-core")) useVersion("0.16.0-mcweb") }
 }
 
 // log4j-core / log4j-slf4j2-impl are replaced by a tiny slf4j provider (web.shim.log): the core pulls in
@@ -76,16 +77,29 @@ dependencies {
 
 // Sync class initializers (TeaVM patch in teavm-patch/, guard in web.shim.ClinitGuard): read by the patched AsyncMethodFinder
 // and by the build plugin, both in this JVM. Remove the line to restore TeaVM's default (every initializer may suspend).
-System.setProperty("mcweb.clinitSync", file("clinit-sync-deny.txt").absolutePath)
+// -Pjspi: blocking calls suspend the real wasm stack through JSPI instead of TeaVM's coroutine transformation (patched
+// AsyncMethodFinder + org.teavm.runtime.Fiber, see teavm-patch/README.md). Nothing is async then, so the sync-initializer
+// guards are off too. The patch classes read these properties once per JVM: build A/B variants with --no-daemon.
+if (findProperty("jspi") != null) {
+    System.setProperty("mcweb.jspi", "1")
+    System.clearProperty("mcweb.clinitSync")
+} else {
+    System.clearProperty("mcweb.jspi")
+    System.setProperty("mcweb.clinitSync", file("clinit-sync-deny.txt").absolutePath)
+}
 
 teavm.wasmGC {
     mainClass = (findProperty("probe") as String?) ?: "web.shim.Boot"
     outputDir = layout.buildDirectory.dir(if (findProperty("probe") != null) "probe" else "web").get().asFile
     obfuscated = false
-    // Fast feedback while the compat layer is incomplete: the build only needs to reach
-    // the dependency-analysis errors, so skip precision and debug output.
-    fastGlobalAnalysis = true
+    // Fast analysis by default: precise analysis did not finish in 87 min on the 8 GB Mac (iteration 30).
+    // -PfullAnalysis turns it on (big-memory machines, e.g. the Kaggle build in tools/kaggle/);
+    // -PteavmOpt=BALANCED|AGGRESSIVE picks TeaVM's optimisation level (default NONE).
+    fastGlobalAnalysis = findProperty("fullAnalysis") == null
     debugInformation = true
     sourceMap = false
-    optimization = org.teavm.gradle.api.OptimizationLevel.NONE
+    optimization = org.teavm.gradle.api.OptimizationLevel.valueOf((findProperty("teavmOpt") as String?) ?: "NONE")
 }
+
+// -Pjspi only reaches TeaVM through a system property; make it a task input so switching it rebuilds the module.
+tasks.named("generateWasmGC") { inputs.property("mcwebJspi", findProperty("jspi") != null) }
