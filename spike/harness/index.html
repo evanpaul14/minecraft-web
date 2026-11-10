@@ -21,14 +21,8 @@
 </div>
 <div id="worlds"></div>
 <pre id="out"></pre>
-<script>Error.stackTraceLimit = 400;
-// No network for the game (auth, Realms, telemetry): fail cross-origin XHR at once, as the node harness does, instead of
-// issuing slow synchronous requests that the browser blocks anyway.
-(() => { const open = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (m, u, ...r) {
-    if (new URL(u, location.href).origin !== location.origin) throw new Error('network disabled: ' + u);
-    return open.call(this, m, u, ...r); }; })();
-</script>
+<script>Error.stackTraceLimit = 400;</script>
+<script src="http-relay.js"></script>
 <script src="teavm-runtime.js"></script>
 <script src="web-host.js"></script>
 <script src="res-bundle.js"></script>
@@ -113,7 +107,12 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   log('loaded in', ((performance.now() - t0) / 1000).toFixed(1), 's; exports:', Object.keys(teavm.exports).join(','));
   window.teavm = teavm;
   try {
-    await teavm.exports.main(['--version','26.3','--accessToken','0','--gameDir','/game','--assetsDir','/game/assets']);
+    // ?username=Name plays (offline) under that name and shows that account's public skin on your own player (SkinManager shim).
+    const username = new URLSearchParams(location.search).get('username');
+    const args = ['--version','26.3','--accessToken','0','--gameDir','/game','--assetsDir','/game/assets'];
+    if (username && /^[A-Za-z0-9_]{3,16}$/.test(username)) args.push('--username', username);
+    else if (username) log('ignoring ?username=' + username + ' (3-16 letters, digits or _)');
+    await teavm.exports.main(args);
     log('main returned');
   } catch (e) {
     log('main threw:', e && (e.message || e), '\n', e && e.stack);

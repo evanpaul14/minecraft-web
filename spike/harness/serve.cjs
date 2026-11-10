@@ -20,10 +20,13 @@ function build() {
   bundle = Buffer.concat([len, head, ...chunks]);
   console.log('bundle:', entries.length, 'files,', (bundle.length / 1e6).toFixed(1), 'MB');
 }
+const httpRelay = require('../tools/http-proxy.cjs');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.cjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   const hdr = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cache-Control': 'no-store' };
+  // Mojang web services (auth, profiles, skins, block list) and SRV lookups, relayed for the page (tools/http-proxy.cjs).
+  if (httpRelay.handle(req, res, hdr)) return;
   if (url === '/res-bundle') { if (!bundle) build(); res.writeHead(200, { ...hdr, 'Content-Type': 'application/octet-stream' }); return res.end(bundle); }
   // Game assets from the local install (personal use; never hosted): /mc-assets/index is the version's asset index,
   // /mc-assets/o/<hash> one object (sounds are fetched on demand, see harness/assets.js).

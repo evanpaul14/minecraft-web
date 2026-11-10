@@ -6,11 +6,8 @@ Error.stackTraceLimit = 400;
 for (const k of ['log', 'warn', 'error']) {
   console[k] = (...a) => postMessage({ t: 'log', k, s: a.map(v => (v && v.stack) || String(v)).join(' ') });
 }
-// No network for the game, as on the page: fail cross-origin XHR at once instead of waiting on blocked synchronous requests.
-(() => { const open = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (m, u, ...r) {
-    if (new URL(u, location.href).origin !== location.origin) throw new Error('network disabled: ' + u);
-    return open.call(this, m, u, ...r); }; })();
+// Web requests as on the page: Mojang's services through the dev server's relay, everything else fails at once.
+importScripts('http-relay.js');
 self.addEventListener('error', e => console.error('worker error:', e.message));
 self.addEventListener('unhandledrejection', e => console.error('worker unhandled rejection:', e.reason && (e.reason.stack || e.reason)));
 globalThis.mcwebNet = mcwebMakeNet(self);

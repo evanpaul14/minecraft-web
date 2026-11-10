@@ -124,7 +124,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // cdp=Method [json params] (raw CDP call on the page, logged as 'CDP: <result>').
   // Steps are separated by ';', so an eval expression cannot contain one.
   // A wait also sees lines logged since the previous step started (a reply to a key press can arrive before the wait begins).
-  const keyCodes = { Escape: 27, Enter: 13, Tab: 9, Space: 32 };
+  const keyCodes = { Escape: 27, Enter: 13, Tab: 9, Space: 32, ' ': 32 }; // 'key= ' types a space (key=Space types nothing)
   for (let i = 1; i <= 12; i++) keyCodes['F' + i] = 111 + i; // key=F11
   let prevFrom = lines.length;
   for (const step of (process.env.POST || '').split(';').filter(Boolean)) {
@@ -134,7 +134,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     if (k === 'wait') { if (!await waitLog(v, +process.env.CLICK_WAIT || 20, prevFrom)) lines.push('WAIT timeout: ' + v); flush(); prevFrom = lines.length; continue; }
     prevFrom = stepFrom;
     if (k === 'key') { const code = keyCodes[v] || v.toUpperCase().charCodeAt(0);
-      for (const type of ['keyDown', 'keyUp']) { await send('Input.dispatchKeyEvent', { type, key: v, code: v.length === 1 ? 'Key' + v.toUpperCase() : v, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }); await sleep(80); } }
+      for (const type of ['keyDown', 'keyUp']) { await send('Input.dispatchKeyEvent', { type, key: v, code: v.length !== 1 ? v : /[0-9]/.test(v) ? 'Digit' + v
+        : ({ '.': 'Period', ':': 'Semicolon', ';': 'Semicolon', '/': 'Slash', '-': 'Minus', '_': 'Minus', ',': 'Comma', '[': 'BracketLeft',
+          ']': 'BracketRight', '=': 'Equal', '@': 'Digit2', ' ': 'Space' })[v] || 'Key' + v.toUpperCase(), windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }); await sleep(80); } }
     else if (k === 'sleep') await sleep(+v * 1000);
     else if (k === 'click') { const [x, y] = v.split(',').map(Number);
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(300);

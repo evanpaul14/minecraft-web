@@ -122,3 +122,6 @@ web.shim.net_minecraft_server_level_ChunkMap
 web.shim.net_minecraft_world_attribute_EnvironmentAttributeReader
 web.shim.net_minecraft_world_entity_SpawnPlacements
 web.shim.com_mojang_blaze3d_platform_NativeImage
+web.shim.com_google_gson_GsonBuilder
+web.shim.net_minecraft_client_resources_SkinManager
+web.shim.net_minecraft_util_Crypt

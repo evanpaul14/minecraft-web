@@ -6,19 +6,19 @@ import java.net.SocketAddress;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
+import javax.crypto.Cipher;
 import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
-import net.minecraft.network.protocol.login.ClientboundHelloPacket;
 import org.teavm.jso.typedarrays.Int8Array;
 
 /**
  * A client connection to a multiplayer server: TCP carried over a WebSocket to the relay in tools/ws-proxy.cjs (see
  * harness/sockets.js and {@link WebSockets}). Implements what the vanilla Netty pipeline adds around the packet codecs:
  * VarInt length framing (Varint21FrameDecoder / Varint21LengthFieldPrepender) and zlib compression (CompressionDecoder /
- * CompressionEncoder). Encryption (online-mode servers) is not supported yet: a server that asks for it is refused with a
- * message instead.
+ * CompressionEncoder) and AES/CFB8 encryption once the login handshake turns it on (CipherDecoder / CipherEncoder, ciphers from
+ * {@code Crypt.getCipher}, see the javax.crypto shims). Online-mode servers also need a session join with a signed-in account,
+ * which vanilla's handshake listener does through authlib (HTTP through the relay); without one the server refuses the login.
  *
  * <p>Created for every {@code new Connection(flow)} outside the integrated-server paths (ConnectScreen, the server list pinger)
  * by {@link net_minecraft_network_Connection#override__new}; {@code Connection.connect} then opens the socket. Sends before the
@@ -35,6 +35,7 @@ public final class SocketConnection extends PacketConnection {
     private boolean validateDecompressed;
     private Inflater inflater;
     private Deflater deflater;
+    private Cipher decrypt, encrypt;
     private byte[] acc = new byte[0];
     private int accLen;
     private long bytesIn, bytesOut, packetsIn, packetsOut;
@@ -86,6 +87,7 @@ public final class SocketConnection extends PacketConnection {
         writeVarInt(frame, body.length);
         frame.write(body, 0, body.length);
         byte[] bytes = frame.toByteArray();
+        if (encrypt != null) bytes = encrypt.update(bytes);
         bytesOut += bytes.length;
         packetsOut++;
         WebSockets.send(socket, Int8Array.copyFromJavaArray(bytes));
@@ -109,6 +111,7 @@ public final class SocketConnection extends PacketConnection {
             if ("data".equals(t)) {
                 byte[] b = e.getB().copyToJavaArray();
                 bytesIn += b.length;
+                if (decrypt != null) decrypt.update(b, 0, b.length, b, 0); // CFB8 is a stream cipher: in place
                 append(b);
                 if (!splitFrames()) return;
             } else if ("open".equals(t)) {
@@ -218,15 +221,17 @@ public final class SocketConnection extends PacketConnection {
         this.validateDecompressed = validateDecompressed;
     }
 
+    /**
+     * Called by the handshake listener right after the ServerboundKeyPacket went out (vanilla adds CipherDecoder/Encoder to
+     * the pipeline at this point): every later byte is encrypted, every byte from the server after its own switch decrypted.
+     * The server sends nothing between our key packet and its switch, so no received byte is on the wrong side.
+     */
     @Override
-    protected boolean beforeDeliver(Packet<?> packet) {
-        // A Hello always starts encryption (and, with shouldAuthenticate, a session join); offline-mode servers skip it.
-        if (packet instanceof ClientboundHelloPacket) {
-            disconnect(Component.literal("This server is in online mode, which needs a Microsoft sign-in. The web client can only join "
-                + "offline-mode servers for now (online-mode=false in server.properties)."));
-            return false;
-        }
-        return true;
+    public void setEncryptionKey(Cipher decrypt, Cipher encrypt) {
+        if (accLen != 0) System.out.println("[socket-conn] warning: " + accLen + " unencrypted bytes pending at the encryption switch");
+        this.decrypt = decrypt;
+        this.encrypt = encrypt;
+        System.out.println("[socket-conn] encryption enabled (" + encrypt.getAlgorithm() + ")");
     }
 
     @Override
