@@ -17,6 +17,9 @@ public final class com_mojang_blaze3d_platform_SDLEventHandler {
     private com_mojang_blaze3d_platform_SDLEventHandler() {}
 
     private static final int KEY_PRESS = 1, KEY_RELEASE = 0, KEY_REPEAT = -1;
+    /** Dropped files land here (not persisted); the screen that takes them copies what it keeps. */
+    private static final String DROP_DIR = "/tmp/mcweb-drop";
+    private static final java.util.ArrayList<String> DROPPED = new java.util.ArrayList<>();
 
     public static void override_flushInputEvents(Object self) { WebHost.flushInput(); }
 
@@ -73,6 +76,28 @@ public final class com_mojang_blaze3d_platform_SDLEventHandler {
                     double dx = swap ? sy : sx;
                     double dy = swap ? 0.0 : sy;
                     mc.execute(() -> mc.mouseHandler.onScroll(handle, dx, dy));
+                    break;
+                }
+                case WebHost.DROP_FILE: {
+                    java.nio.file.Path p = WebFiles.receive(DROP_DIR, e.getS(), e.getI1());
+                    if (p != null) DROPPED.add(p.toString());
+                    break;
+                }
+                case WebHost.DROP_COMPLETE: {
+                    if (DROPPED.isEmpty()) break;
+                    java.util.List<String> paths = java.util.List.copyOf(DROPPED);
+                    DROPPED.clear();
+                    mc.execute(() -> mc.mouseHandler.onDrop(handle, paths));
+                    break;
+                }
+                case WebHost.IMPORT_PACK: {
+                    java.nio.file.Path p = WebFiles.receive(WebFiles.RESOURCE_PACKS,e.getS(), e.getI1());
+                    if (p != null) System.out.println("[packs] imported " + p);
+                    // The screen has no folder watcher on the web: refresh it so the new pack shows at once.
+                    if (p != null) mc.execute(() -> {
+                        if (mc.gui.screen() instanceof net.minecraft.client.gui.screens.packs.PackSelectionScreen s)
+                            web.shim.access.net_minecraft_client_gui_screens_packs_PackSelectionScreen.reload(s);
+                    });
                     break;
                 }
                 default:

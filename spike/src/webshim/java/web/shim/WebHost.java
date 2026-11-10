@@ -30,7 +30,12 @@ public final class WebHost {
         WIN_MINIMIZED = 521, WIN_MAXIMIZED = 522, WIN_RESTORED = 523, WIN_MOUSE_ENTER = 524, WIN_MOUSE_LEAVE = 525,
         WIN_FOCUS_GAINED = 526, WIN_FOCUS_LOST = 527, WIN_CLOSE = 528, WIN_DISPLAY_SCALE = 531, WIN_ENTER_FS = 535,
         WIN_LEAVE_FS = 536, KEY_DOWN = 768, KEY_UP = 769, TEXT_EDITING = 770, TEXT_INPUT = 771, MOUSE_MOTION = 1024,
-        MOUSE_DOWN = 1025, MOUSE_UP = 1026, MOUSE_WHEEL = 1027;
+        MOUSE_DOWN = 1025, MOUSE_UP = 1026, MOUSE_WHEEL = 1027, DROP_FILE = 4096, DROP_COMPLETE = 4099,
+        /** Not SDL: the page's "Import pack" button (bytes in {@link #takeFile}, file name in s). */
+        IMPORT_PACK = 0x7001;
+
+    /** Bytes of a dropped or imported file (event i1); each id can be taken once. */
+    @JSBody(params = "id", script = "return mcwebHost.takeFile(id);") public static native Int8Array takeFile(int id);
 
     @JSBody(params = {"w", "h", "mode"}, script = "mcwebHost.surfaceConfigure(w, h, mode);")
     public static native void surfaceConfigure(int w, int h, int mode);
@@ -44,6 +49,16 @@ public final class WebHost {
     @JSBody(params = {"id", "mip", "w", "h", "layers", "bytesPerRow", "data"}, script = "mcwebHost.texUpload(id, mip, w, h, layers, bytesPerRow, data);")
     public static native void texUpload(int id, int mip, int w, int h, int layers, int bytesPerRow, Int8Array data);
     @JSBody(params = "id", script = "mcwebHost.texDestroy(id);") public static native void texDestroy(int id);
+    /** Starts an async copy of a texture region to the CPU; returns a ticket, or -1 when there is no GPU. */
+    @JSBody(params = {"id", "mip", "x", "y", "w", "h", "bpp"}, script = "return mcwebHost.texReadback(id, mip, x, y, w, h, bpp);")
+    public static native int texReadback(int id, int mip, int x, int y, int w, int h, int bpp);
+    /** 0 in flight, 1 ready, -1 failed. */
+    @JSBody(params = "t", script = "return mcwebHost.readbackState(t);") public static native int readbackState(int t);
+    /** Tightly packed rows (w * bpp each); forgets the ticket. */
+    @JSBody(params = "t", script = "return mcwebHost.readbackTake(t);") public static native Int8Array readbackTake(int t);
+    /** Hands a finished screenshot (PNG bytes) to the page: download / gallery. */
+    @JSBody(params = {"name", "png"}, script = "if (mcwebHost.onScreenshot) mcwebHost.onScreenshot(name, png);")
+    public static native void screenshotSaved(String name, Int8Array png);
     /** Draws the texture over the acquired surface texture (stretched to fit). */
     @JSBody(params = "id", script = "mcwebHost.surfaceBlit(id);") public static native void surfaceBlit(int id);
 

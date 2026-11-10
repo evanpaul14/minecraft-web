@@ -116,3 +116,4 @@ web.shim.net_minecraft_server_level_ServerLevel
 web.shim.net_minecraft_server_level_ChunkMap
 web.shim.net_minecraft_world_attribute_EnvironmentAttributeReader
 web.shim.net_minecraft_world_entity_SpawnPlacements
+web.shim.com_mojang_blaze3d_platform_NativeImage

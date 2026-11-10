@@ -207,11 +207,43 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
     @Override public void copyTextureToBuffer(GpuTexture src, GpuBuffer dst, long offset, Runnable done, int mip, int x, int y, int w, int h) {
         WebGpuTexture t = tex(src);
         int bpp = t.bytesPerPixel();
+        if (t.gpuOwned()) {
+            // Render targets exist only on the GPU: read back asynchronously; `done` runs on a later frame (pollReadbacks).
+            int id = t.sync();
+            int ticket = id >= 0 ? WebHost.texReadback(id, mip, x, y, w, h, bpp) : -1;
+            if (ticket < 0) { if (done != null) done.run(); return; }
+            READBACKS.add(new Readback(ticket, buf(dst), (int) offset, done));
+            return;
+        }
         ByteBuffer d = buf(dst).bytes().duplicate();
         d.position((int) offset);
         byte[] data = t.bytes(mip);
         for (int row = 0; row < h; row++) d.put(data, t.offset(mip, 0, x, y + row), w * bpp);
         if (done != null) done.run();
+    }
+
+    private record Readback(int ticket, WebGpuBuffer dst, int offset, Runnable done) {}
+    private static final java.util.ArrayList<Readback> READBACKS = new java.util.ArrayList<>();
+
+    /** Once per presented frame: copies finished GPU readbacks into their buffers and runs the callbacks, in issue order. */
+    static void pollReadbacks() {
+        while (!READBACKS.isEmpty()) {
+            Readback r = READBACKS.get(0);
+            int state = WebHost.readbackState(r.ticket());
+            if (state == 0) return; // still in flight
+            READBACKS.remove(0);
+            if (state > 0) {
+                byte[] bytes = WebHost.readbackTake(r.ticket()).copyToJavaArray();
+                ByteBuffer d = r.dst().bytes().duplicate();
+                d.position(r.offset());
+                d.put(bytes, 0, Math.min(bytes.length, d.remaining()));
+                r.dst().markDirty(r.offset(), bytes.length);
+            } else {
+                WebHost.readbackTake(r.ticket());
+                System.out.println("[gpu] texture readback failed");
+            }
+            if (r.done() != null) r.done().run();
+        }
     }
 
     @Override public void copyTextureToTexture(GpuTexture src, GpuTexture dst, int mip, int dx, int dy, int sx, int sy, int w, int h) {

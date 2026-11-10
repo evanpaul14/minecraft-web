@@ -713,9 +713,10 @@ final class RedirectTransformer implements ClassHolderTransformer {
         method.setProgram(p);
     }
 
-    /** Replaces a method body with `throw new UnsupportedOperationException()` or an immediate return. */
+    /** Replaces a method body with `throw new UnsupportedOperationException()` or an immediate return (null for objects). */
     private static boolean replaceBody(MethodHolder method, boolean doThrow) {
-        if (!doThrow && !method.getResultType().equals(ValueType.VOID)) return false;
+        boolean returnsNull = !doThrow && (method.getResultType() instanceof ValueType.Object || method.getResultType() instanceof ValueType.Array);
+        if (!doThrow && !returnsNull && !method.getResultType().equals(ValueType.VOID)) return false;
         Program p = new Program();
         for (int i = 0; i <= method.parameterCount(); i++) p.createVariable();
         BasicBlock block = p.createBasicBlock();
@@ -733,6 +734,14 @@ final class RedirectTransformer implements ClassHolderTransformer {
             RaiseInstruction raise = new RaiseInstruction();
             raise.setException(e);
             block.add(raise);
+        } else if (returnsNull) {
+            Variable v = p.createVariable();
+            org.teavm.model.instructions.NullConstantInstruction n = new org.teavm.model.instructions.NullConstantInstruction();
+            n.setReceiver(v);
+            block.add(n);
+            ExitInstruction exit = new ExitInstruction();
+            exit.setValueToReturn(v);
+            block.add(exit);
         } else {
             block.add(new ExitInstruction());
         }

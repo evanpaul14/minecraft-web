@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import org.lwjgl.stb.STBIWriteCallbackI;
 
-/** stb_image_write for PNG only (screenshots, texture dumps). Uses stored deflate blocks: valid PNG, no compression. */
+/** stb_image_write for PNG only (screenshots, texture dumps): filter none, fast deflate. */
 public final class org_lwjgl_stb_STBImageWrite {
     private org_lwjgl_stb_STBImageWrite() {}
 
@@ -39,9 +39,29 @@ public final class org_lwjgl_stb_STBImageWrite {
         ihdr[8] = 8;
         ihdr[9] = (byte) switch (comp) { case 1 -> 0; case 2 -> 4; case 3 -> 2; default -> 6; };
         chunk(out, "IHDR", ihdr);
-        chunk(out, "IDAT", zlibStored(raw));
+        chunk(out, "IDAT", zlib(raw));
         chunk(out, "IEND", new byte[0]);
         return out.toByteArray();
+    }
+
+    /** Fast deflate (screenshots are a few MB raw); stored blocks if the deflater fails. */
+    private static byte[] zlib(byte[] raw) {
+        try {
+            java.util.zip.Deflater d = new java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED);
+            d.setInput(raw);
+            d.finish();
+            ByteArrayOutputStream o = new ByteArrayOutputStream(raw.length / 4 + 64);
+            byte[] buf = new byte[65536];
+            while (!d.finished()) {
+                int n = d.deflate(buf);
+                if (n == 0 && d.needsInput()) break;
+                o.write(buf, 0, n);
+            }
+            d.end();
+            return o.toByteArray();
+        } catch (Throwable t) {
+            return zlibStored(raw);
+        }
     }
 
     private static byte[] zlibStored(byte[] raw) {

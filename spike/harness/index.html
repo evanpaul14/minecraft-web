@@ -11,7 +11,8 @@
 #loading .fill{height:100%;width:0;background:#8c8;transition:width .5s}
 #loading .hint{color:#777;font-size:12px}
 @keyframes spin{to{transform:rotate(360deg)}}
-#worlds{margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}#worlds .warn{color:#db6}#worlds .bad{color:#f77}</style>
+#worlds{margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}#worlds .warn{color:#db6}#worlds .bad{color:#f77}
+#shots{flex-basis:100%;display:flex;gap:6px;overflow-x:auto}#shots img{height:72px;border:1px solid #333}</style>
 <h3>mcweb headless boot</h3>
 <div id="stage">
 <canvas id="screen" style="width:100%;height:60vh;display:block;background:#000"></canvas>
@@ -85,7 +86,8 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   mcwebShaderXlatInit(await (await fetch('shaderxlat.wasm')).arrayBuffer());
   // Saved worlds and options (IndexedDB, see persist.js): the game reads files synchronously, so load them before it starts.
   // Region files stay in IndexedDB; the server worker loads them when a world opens.
-  try { mcwebPersist.preloaded = await mcwebPersist.load('vfs:'); log('persist: loaded', mcwebPersist.preloaded.length, 'saved files'); }
+  // Screenshots are not needed by the game at boot (the page shows them from IndexedDB itself).
+  try { mcwebPersist.preloaded = (await mcwebPersist.load('vfs:')).filter(e => !e.k.startsWith('vfs:/game/screenshots/')); log('persist: loaded', mcwebPersist.preloaded.length, 'saved files'); }
   catch (e) { log('persist: cannot open IndexedDB:', e && (e.message || e)); }
   // Compile once; the server worker (singleplayer server, see server-worker.js) instantiates the same module.
   const module = await WebAssembly.compileStreaming(fetch('/build/web/wasm-gc/mcweb-spike.wasm'), { builtins: ['js-string'] });

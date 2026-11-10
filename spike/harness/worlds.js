@@ -122,7 +122,9 @@ globalThis.mcwebWorlds = (() => {
     const mb = (b) => b == null ? '?' : (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB';
     el.innerHTML = '<label>World <select id="w-sel"></select></label> <button id="w-exp">Export .zip</button> ' +
       '<button id="w-imp">Import .zip</button><input id="w-file" type="file" accept=".zip,application/zip" hidden> ' +
-      '<span id="w-store"></span> <span id="w-msg"></span>';
+      '<button id="p-imp" title="Adds a resource pack (.zip) to the game\'s pack folder">Import pack</button>' +
+      '<input id="p-file" type="file" accept=".zip,application/zip" multiple hidden> ' +
+      '<span id="w-store"></span> <span id="w-msg"></span><div id="shots"></div>';
     const $ = (id) => el.querySelector('#' + id), msg = (t, bad) => { $('w-msg').textContent = t; $('w-msg').className = bad ? 'bad' : ''; };
     const refresh = async () => {
       try {
@@ -146,6 +148,34 @@ globalThis.mcwebWorlds = (() => {
         msg('imported "' + r.name + '" (' + r.files + ' files, ' + mb(r.bytes) + '). ');
         const b = document.createElement('button'); b.textContent = 'Reload to see it in the world list'; b.onclick = () => location.reload(); $('w-msg').append(b); }
       catch (e) { msg('import failed: ' + (e.message || e), true); } };
+    // Resource packs: the button writes into the pack folder directly; on the Resource Packs screen ("Open Pack Folder", or
+    // dropping files on the canvas) files go through the game's own drop handling, which asks and then copies them in.
+    let pickForGame = false;
+    $('p-imp').onclick = () => { pickForGame = false; $('p-file').click(); };
+    $('p-file').onchange = async () => { const fs = [...$('p-file').files]; $('p-file').value = ''; if (!fs.length) return;
+      if (pickForGame) { mcwebHost.dropFiles(fs); return; }
+      for (const f of fs) await mcwebHost.importPack(f);
+      msg('added ' + fs.map(f => f.name).join(', ') + ' to the resource pack folder: enable it under Options > Resource Packs.'); };
+    mcwebHost.onOpenPath = (p) => {
+      if (/\/resourcepacks\/?$/.test(p)) { pickForGame = true; $('p-file').click(); return; }
+      const m = /\/screenshots\/([^/]+\.png)$/.exec(p); // TeaVM's Path.toUri drops the /game prefix
+      if (m) { const s = shots.find(s => s.name === m[1]); if (s) download(s.url, s.name); return; }
+      msg('cannot open ' + p + ' in the browser', true);
+    };
+    // Screenshots (F2): saved under /game/screenshots (IndexedDB); the newest show as thumbnails that download on click.
+    const shots = [];
+    const download = (url, name) => { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); };
+    const showShot = (name, bytes) => {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+      shots.unshift({ name, url });
+      const a = document.createElement('a'); a.href = url; a.download = name; a.title = name + ' (click to download)';
+      a.innerHTML = '<img>'; a.firstChild.src = url;
+      $('shots').prepend(a);
+      while (shots.length > 12) { URL.revokeObjectURL(shots.pop().url); $('shots').lastChild.remove(); }
+    };
+    mcwebHost.onScreenshot = (name, png) => { console.log('[page] screenshot ' + name + ' ' + png.length + ' bytes'); showShot(name, new Uint8Array(png)); msg('screenshot ' + name + ' saved (click the thumbnail to download)'); };
+    mcwebPersist.load('vfs:/game/screenshots/').then(es => es.filter(e => e.b.length).sort((a, b) => a.k < b.k ? -1 : 1).slice(-12)
+      .forEach(e => showShot(e.k.slice('vfs:/game/screenshots/'.length), e.b)), () => {});
     refresh(); setInterval(refresh, 30000);
     // Failed writes (quota, eviction) are otherwise only in the console: make them visible, from the page or the worker.
     return (line) => { if (line.includes('[persist] write failed')) msg('Saving to browser storage failed: ' + line.replace(/^.*write failed:\s*/, '') +

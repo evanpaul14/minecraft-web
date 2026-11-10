@@ -13,7 +13,7 @@ public final class java_nio_file_Files {
     public static java.util.Set<Object> getPosixFilePermissions(Path path, java.nio.file.LinkOption[] options) { throw new UnsupportedOperationException("POSIX permissions are unavailable on the web"); }
     public static Path setPosixFilePermissions(Path path, java.util.Set<?> perms) { throw new UnsupportedOperationException("POSIX permissions are unavailable on the web"); }
     public static java.nio.channels.SeekableByteChannel newByteChannel(Path path, java.util.Set<?> options, java.nio.file.attribute.FileAttribute<?>[] attrs) throws IOException {
-        throw new IOException("byte channels are not implemented on the web yet");
+        return WebFiles.open(path, options);
     }
 
     /** Null is the documented answer for an unsupported view. */

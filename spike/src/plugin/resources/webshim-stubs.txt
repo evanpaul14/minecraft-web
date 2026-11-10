@@ -1,4 +1,5 @@
-# Bodies replaced at build time. `throw X` raises UnsupportedOperationException, `empty X` returns immediately (void only).
+# Bodies replaced at build time. `throw X` raises UnsupportedOperationException, `empty X` returns immediately (null for
+# object results; methods returning primitives are left alone).
 # X is `pkg.Class` (every method, including <clinit>) or `pkg.Class.method` (every overload).
 
 # --- Netty fast paths built on VarHandle / Unsafe / Cleaner (pure-Java paths remain) ---
@@ -93,3 +94,7 @@ empty net.minecraft.server.MinecraftServer.initializeKeyPair
 
 # --- Loading screen chunk grid: quadratic GuiRenderState.hasIntersection per frame starves the server fiber of CPU; cosmetic only ---
 empty net.minecraft.client.gui.screens.LevelLoadingScreen.extractChunksForRendering
+
+# --- No file watching in the browser: the Resource Packs screen runs without its folder watcher (null = "could not watch",
+# as vanilla does on an IOException). Imports refresh the screen themselves (SDLEventHandler IMPORT_PACK). ---
+empty net.minecraft.client.gui.screens.packs.PackSelectionScreen$Watcher.create

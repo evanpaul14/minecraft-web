@@ -106,7 +106,7 @@ final class PersistentFileSystem implements VirtualFileSystem {
         public boolean delete() {
             boolean dir = f.isDirectory();
             boolean ok = f.delete();
-            if (ok && dir && (path + "/").startsWith(Persist.SAVES)) Persist.deleteDir(path);
+            if (ok && dir && Persist.persistedTree(path)) Persist.deleteDir(path);
             else if (ok && Persist.persisted(path)) Persist.delete(path);
             return ok;
         }
@@ -119,7 +119,7 @@ final class PersistentFileSystem implements VirtualFileSystem {
             if (!ok) return false;
             String target = child(name);
             if (src != null && !src.path.equals(target)) {
-                if (dir && (src.path + "/").startsWith(Persist.SAVES)) Persist.deleteDir(src.path);
+                if (dir && Persist.persistedTree(src.path)) Persist.deleteDir(src.path);
                 else if (Persist.persisted(src.path)) Persist.delete(src.path);
             }
             if (Persist.persisted(target)) {

@@ -25,6 +25,9 @@ public final class Persist {
 
     static final String SAVES = "/game/saves/";
     private static final String[] FILES = { "/game/options.txt", "/game/servers.dat", "/game/hotbar.nbt" };
+    static final String SCREENSHOTS = "/game/screenshots/";
+    /** Directory trees persisted as a whole: worlds, user resource packs, screenshots (the page skips these at boot). */
+    static final String[] TREES = { SAVES, WebFiles.RESOURCE_PACKS + "/", SCREENSHOTS };
 
     private static boolean worker;
     /** True while applying files that came from IndexedDB or the other side: those must not be written back. */
@@ -54,6 +57,7 @@ public final class Persist {
 
     static boolean persisted(String path) {
         if (path.startsWith(SAVES)) return !path.endsWith("/session.lock");
+        for (String t : TREES) if (path.startsWith(t)) return true;
         for (String f : FILES) if (f.equals(path)) return true;
         return false;
     }
@@ -129,6 +133,7 @@ public final class Persist {
         if (suppress > 0) return;
         Int8Array b = Int8Array.copyFromJavaArray(bytes);
         jsPut(key, b);
+        if (!worker && bytes.length > 0 && key.startsWith("vfs:" + SCREENSHOTS) && key.endsWith(".png")) WebHost.screenshotSaved(key.substring(4 + SCREENSHOTS.length()), b);
         // Keep the page's copy of the world current (region files stay in the worker and IndexedDB).
         if (worker && !key.endsWith(".mca")) WebNet.sendFile(key, b);
     }
@@ -138,6 +143,13 @@ public final class Persist {
         jsDel("vfs:" + path);
         jsDel("chan:" + path);
         if (worker) WebNet.sendFile("del:" + path, new Int8Array(0));
+    }
+
+    /** True for a directory inside one of the persisted trees, whose files are keyed individually. */
+    static boolean persistedTree(String dir) {
+        String d = dir.endsWith("/") ? dir : dir + "/";
+        for (String t : TREES) if (d.startsWith(t)) return true;
+        return false;
     }
 
     static void deleteDir(String dir) {

@@ -42,6 +42,7 @@
   const MOD = { ShiftLeft: 0x1, ShiftRight: 0x2, ControlLeft: 0x40, ControlRight: 0x80, AltLeft: 0x100, AltRight: 0x200,
     MetaLeft: 0x400, MetaRight: 0x800 };
   const MOD_NUM = 0x1000, MOD_CAPS = 0x2000;
+  const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
 
   // SDL system cursor id (SDL_SystemCursor) -> CSS cursor.
   const CURSORS = ['default', 'text', 'wait', 'crosshair', 'progress', 'nwse-resize', 'nesw-resize', 'ew-resize',
@@ -409,11 +410,20 @@
     // In a page the canvas fills the viewport, so requested sizes are only honoured when headless.
     setSize(w, h) { if (host.headless) { host.width = w; host.height = h; } },
     setPosition(x, y) { if (host.headless) { host.x = x; host.y = y; } },
+    // Entering fullscreen needs a user gesture. The game asks from its frame loop, after the key or click that caused it
+    // (the click's activation usually still holds); F11 is also handled inside the key handler itself (see onKey). When there
+    // is no activation the request is not made at all: the game keeps its windowed state and retries on the next toggle.
+    fsPending: false, fsWarned: false,
     setFullscreen(on) {
       if (host.headless) { host.fullscreen = on; return; }
-      // Needs a user gesture; if refused the game's idea of fullscreen simply resyncs on the next window event.
-      const p = on ? host.canvas.requestFullscreen() : (document.fullscreenElement ? document.exitFullscreen() : null);
-      if (p && p.catch) p.catch(() => {});
+      if (!on) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); return; }
+      if (document.fullscreenElement || host.fsPending) return;
+      if (navigator.userActivation && !navigator.userActivation.isActive) {
+        if (!host.fsWarned) { host.fsWarned = true; console.warn('[host] fullscreen needs a click or key press first (browser rule)'); }
+        return;
+      }
+      host.fsPending = true;
+      host.canvas.requestFullscreen().catch(e => console.warn('[host] fullscreen refused:', e && e.message)).finally(() => { host.fsPending = false; });
     },
     setMouseGrab() {},
     setRelativeMouse(on) {
@@ -433,11 +443,56 @@
       host.clipboard = s;
       if (!host.headless && navigator.clipboard) navigator.clipboard.writeText(s).catch(() => {});
     },
-    openUrl(u) { if (!host.headless) window.open(u, '_blank', 'noopener'); },
+    openUrl(u) {
+      // "Open Pack Folder" / clicking a screenshot's chat link open file: URLs into the game's file system: hand those to the page.
+      if (u.startsWith('file:')) { const p = decodeURIComponent(new URL(u).pathname); console.log('[host] open ' + p); if (host.onOpenPath) host.onOpenPath(p); return; }
+      if (!host.headless) window.open(u, '_blank', 'noopener');
+    },
+
+    // Dropped / imported files: bytes wait here under an id until the game takes them (WebHost.takeFile).
+    files: new Map(), nextFile: 1,
+    stashFile(bytes) { const id = host.nextFile++; host.files.set(id, bytes); return id; },
+    takeFile(id) { const b = host.files.get(id); host.files.delete(id); return b || new Int8Array(0); },
+    /** Delivers files to the current screen like an OS drop (SDL DROP_FILE x n, DROP_COMPLETE). */
+    async dropFiles(files) {
+      const read = await Promise.all(files.map(async f => ({ name: f.name, bytes: new Int8Array(await f.arrayBuffer()) })));
+      for (const f of read) host.push({ t: 4096, i1: host.stashFile(f.bytes), s: f.name });
+      host.push({ t: 4099 });
+    },
+    /** Writes a pack straight into the resource pack folder (harness button); the game lists it next time its screen opens. */
+    async importPack(file) {
+      host.push({ t: 0x7001, i1: host.stashFile(new Int8Array(await file.arrayBuffer())), s: file.name });
+    },
+
+    // GPU -> CPU texture readback (screenshots): ticket -> {state 0 pending / 1 ready / -1 failed, data}.
+    readbacks: new Map(), nextReadback: 1,
+    texReadback(id, mip, x, y, w, h, bpp) {
+      const t = host.textures.get(id);
+      if (!t || !host.gpuDevice) return -1;
+      const dev = host.gpuDevice, ticket = host.nextReadback++, bpr = (w * bpp + 255) & ~255;
+      const entry = { state: 0, data: null };
+      host.readbacks.set(ticket, entry);
+      const buf = dev.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const enc = dev.createCommandEncoder();
+      enc.copyTextureToBuffer({ texture: t, mipLevel: mip, origin: [x, y, 0] }, { buffer: buf, bytesPerRow: bpr }, [w, h, 1]);
+      dev.queue.submit([enc.finish()]);
+      buf.mapAsync(GPUMapMode.READ).then(() => {
+        const src = new Uint8Array(buf.getMappedRange()), out = new Int8Array(w * h * bpp);
+        for (let r = 0; r < h; r++) out.set(new Int8Array(src.buffer, src.byteOffset + r * bpr, w * bpp), r * w * bpp);
+        buf.unmap(); buf.destroy();
+        entry.data = out; entry.state = 1;
+      }, (e) => { console.warn('[gpu] readback failed:', e && e.message); buf.destroy(); entry.state = -1; });
+      return ticket;
+    },
+    readbackState(t) { const e = host.readbacks.get(t); return e ? e.state : -1; },
+    readbackTake(t) { const e = host.readbacks.get(t); host.readbacks.delete(t); return e && e.data ? e.data : new Int8Array(0); },
 
     computeMods(ev) {
       let m = 0;
       for (const c of host.heldCodes) m |= MOD[c] || 0;
+      // The game believes it runs on Linux (java_lang_System), so its text shortcuts want Ctrl. On a Mac people press Cmd:
+      // report Cmd as Ctrl too, so Cmd+C/V/X/A/Z work in text fields.
+      if (IS_MAC && (m & 0xC00)) m |= 0x40;
       if (ev && ev.getModifierState) {
         if (ev.getModifierState('CapsLock')) m |= MOD_CAPS;
         if (ev.getModifierState('NumLock')) m |= MOD_NUM;
@@ -483,8 +538,21 @@
         host.held.clear(); host.heldCodes.clear(); host.mods = 0;
         unfocusGame();
       });
-      document.addEventListener('fullscreenchange', () =>
-        host.push({ t: document.fullscreenElement ? 535 : 536 }));
+      // The game asks SDL_GetWindowFlags for the real state when it sees these events: keep host.fullscreen in step.
+      document.addEventListener('fullscreenchange', () => {
+        host.fullscreen = !!document.fullscreenElement;
+        host.push({ t: host.fullscreen ? 535 : 536 });
+        canvas.focus();
+      });
+      // Files dropped on the canvas reach the current screen (resource / data pack screens copy them in), as on desktop.
+      canvas.addEventListener('dragover', (ev) => { if (ev.dataTransfer && [...ev.dataTransfer.types].includes('Files')) ev.preventDefault(); });
+      canvas.addEventListener('drop', (ev) => {
+        const files = ev.dataTransfer ? [...ev.dataTransfer.files] : [];
+        if (!files.length) return;
+        ev.preventDefault();
+        host.ensureFocus();
+        host.dropFiles(files);
+      });
       document.addEventListener('pointerlockchange', () => {
         // Losing the lock behind the game's back (Esc in the browser) must look like an unfocus so it opens the pause menu.
         // The browser window keeps its focus, so no 'focus' event follows. The game pauses only after 500 ms unfocused,
@@ -498,17 +566,34 @@
       canvas.addEventListener('mouseleave', () => host.push({ t: 525 }));
       window.addEventListener('beforeunload', () => host.push({ t: 256 }));
 
+      // Paste: the game reads the clipboard synchronously when it sees Ctrl/Cmd+V, but browsers only hand out clipboard text
+      // in a 'paste' event (or an async, permission-gated read). So the shortcut is not cancelled, its key events are held
+      // back until the browser's paste event has updated host.clipboard (or 150 ms passed: nothing to paste), then released.
+      let held = null;
+      const release = () => { if (!held) return; const evs = held.evs; clearTimeout(held.timer); held = null; for (const e of evs) host.push(e); };
+      const send = (e) => { if (held) held.evs.push(e); else host.push(e); };
+      window.addEventListener('paste', (ev) => {
+        const t = ev.clipboardData && ev.clipboardData.getData('text/plain');
+        if (t != null) host.clipboard = t;
+        if (held) { ev.preventDefault(); release(); }
+      });
+      // Copy/cut from the browser's menu while the game has focus: nothing to do (the game writes on its own shortcut).
       const onKey = (down) => (ev) => {
         const k = KEYS[ev.code];
         if (!k) return;
         host.ensureFocus();
         if (down) { host.held.add(k[0]); host.heldCodes.add(ev.code); } else { host.held.delete(k[0]); host.heldCodes.delete(ev.code); }
         host.computeMods(ev);
-        host.push({ t: down ? 768 : 769, i1: k[0], i2: k[1], i3: ev.repeat ? 1 : 0, f1: host.mods });
+        const pasting = down && ev.code === 'KeyV' && (ev.ctrlKey || ev.metaKey) && !ev.altKey;
+        if (pasting && !held) held = { evs: [], timer: setTimeout(release, 150) };
+        send({ t: down ? 768 : 769, i1: k[0], i2: k[1], i3: ev.repeat ? 1 : 0, f1: host.mods });
         // Text arrives as its own event type, only while the game has asked for text input.
         if (down && host.textInput && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey) {
-          host.push({ t: 771, s: ev.key });
+          send({ t: 771, s: ev.key });
         }
+        // F11 (the game's default fullscreen key): act inside the trusted event, where the browser allows it.
+        if (down && ev.code === 'F11' && !ev.repeat) host.setFullscreen(!document.fullscreenElement);
+        if (pasting) return; // let the browser fire 'paste'
         // Keep browser shortcuts (F5, Ctrl+W...) except when the game is plainly in control of the page.
         if (document.pointerLockElement === canvas || host.textInput || !ev.ctrlKey && !ev.metaKey) ev.preventDefault();
       };
@@ -538,10 +623,6 @@
         host.push({ t: 1027, f1: -ev.deltaX * unit, f2: -ev.deltaY * unit });
         ev.preventDefault();
       }, { passive: false });
-      window.addEventListener('paste', (ev) => {
-        const t = ev.clipboardData && ev.clipboardData.getData('text');
-        if (t != null) host.clipboard = t;
-      });
       canvas.focus();
       return host;
     },
