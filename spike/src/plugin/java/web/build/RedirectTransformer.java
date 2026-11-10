@@ -427,7 +427,9 @@ final class RedirectTransformer implements ClassHolderTransformer {
      * Access bridges: shim code cannot name private game members, so it calls a native stub declared in
      * {@code web.shim.access.<Owner>} (class name = owner with dots as underscores). {@code foo(Owner self, args)} becomes
      * the instance call {@code self.foo(args)} (invokespecial when private); {@code static_foo(args)} becomes the static call
-     * {@code Owner.foo(args)}. The stubs themselves are never executed.
+     * {@code Owner.foo(args)}; {@code _new(args)} becomes {@code new Owner(args)}. Nested owners keep their {@code $}
+     * ({@code access.pkg_Outer$Inner}), so private nested types the shim cannot name are reachable: the stub passes them as
+     * Object, and receivers/values are cast back to the real type for WasmGC. The stubs themselves are never executed.
      */
     private void rewriteAccessCalls(ClassHolder cls, ClassHolderTransformerContext context) {
         for (MethodHolder method : cls.getMethods()) {
@@ -437,12 +439,15 @@ final class RedirectTransformer implements ClassHolderTransformer {
                 BasicBlock block = program.basicBlockAt(b);
                 if (block == null) continue;
                 List<InvokeInstruction> fieldOps = new ArrayList<>();
+                List<InvokeInstruction> newOps = new ArrayList<>();
+                List<InvokeInstruction> castSelf = new ArrayList<>();
                 for (Instruction insn : block) {
                     if (!(insn instanceof InvokeInstruction)) continue;
                     InvokeInstruction inv = (InvokeInstruction) insn;
                     MethodReference ref = inv.getMethod();
                     if (!ref.getClassName().startsWith(ACCESS_PACKAGE)) continue;
                     if (ref.getName().startsWith("field_get_") || ref.getName().startsWith("field_set_")) { fieldOps.add(inv); continue; }
+                    if (ref.getName().equals("_new")) { newOps.add(inv); continue; }
                     String owner = ref.getClassName().substring(ACCESS_PACKAGE.length()).replace('_', '.');
                     ValueType[] params = ref.getParameterTypes();
                     if (ref.getName().startsWith("static_")) {
@@ -462,17 +467,50 @@ final class RedirectTransformer implements ClassHolderTransformer {
                     inv.setType(priv ? InvocationType.SPECIAL : InvocationType.VIRTUAL);
                     inv.setInstance(self);
                     inv.setArguments(args.toArray(new Variable[0]));
+                    if (!params[0].equals(ValueType.object(owner))) castSelf.add(inv);
                 }
-                for (InvokeInstruction inv : fieldOps) rewriteFieldAccess(inv, context);
+                for (InvokeInstruction inv : castSelf) {
+                    inv.setInstance(weakCast(program, inv, inv.getInstance(), ValueType.object(inv.getMethod().getClassName())));
+                }
+                for (InvokeInstruction inv : fieldOps) rewriteFieldAccess(inv, program, context);
+                for (InvokeInstruction inv : newOps) rewriteAccessNew(inv, program);
             }
         }
+    }
+
+    /** {@code access.Owner._new(args)} -> {@code new Owner(args)}; the stub's return type is ignored. */
+    private static void rewriteAccessNew(InvokeInstruction inv, Program program) {
+        String owner = inv.getMethod().getClassName().substring(ACCESS_PACKAGE.length()).replace('_', '.');
+        Variable obj = inv.getReceiver() != null ? inv.getReceiver() : program.createVariable();
+        ConstructInstruction c = new ConstructInstruction();
+        c.setType(owner);
+        c.setReceiver(obj);
+        c.setLocation(inv.getLocation());
+        inv.insertPrevious(c);
+        inv.setMethod(new MethodReference(owner, "<init>", concat(inv.getMethod().getParameterTypes(), ValueType.VOID)));
+        inv.setType(InvocationType.SPECIAL);
+        inv.setInstance(obj);
+        inv.setReceiver(null);
+    }
+
+    /** Inserts {@code (T) v} before {@code at} and returns the cast variable (weak: no runtime check, WasmGC typing only). */
+    private static Variable weakCast(Program program, Instruction at, Variable v, ValueType t) {
+        Variable out = program.createVariable();
+        org.teavm.model.instructions.CastInstruction cast = new org.teavm.model.instructions.CastInstruction();
+        cast.setValue(v);
+        cast.setReceiver(out);
+        cast.setTargetType(t);
+        cast.setWeak(true);
+        cast.setLocation(at.getLocation());
+        at.insertPrevious(cast);
+        return out;
     }
 
     /**
      * {@code field_get_foo(Owner self)} becomes the field read {@code self.foo}; {@code field_set_foo(Owner self, T v)} becomes
      * {@code self.foo = v}. The field's declared type is taken from the owner class, so the stub's types only need to be compatible.
      */
-    private void rewriteFieldAccess(InvokeInstruction inv, ClassHolderTransformerContext context) {
+    private void rewriteFieldAccess(InvokeInstruction inv, Program program, ClassHolderTransformerContext context) {
         MethodReference ref = inv.getMethod();
         String owner = ref.getClassName().substring(ACCESS_PACKAGE.length()).replace('_', '.');
         boolean get = ref.getName().startsWith("field_get_");
@@ -494,7 +532,12 @@ final class RedirectTransformer implements ClassHolderTransformer {
             p.setInstance(inv.getArguments().get(0));
             p.setField(fref);
             p.setFieldType(field.getType());
-            p.setValue(inv.getArguments().get(1));
+            Variable value = inv.getArguments().get(1);
+            ValueType declared = inv.getMethod().parameterType(1);
+            if (field.getType() instanceof ValueType.Object && !field.getType().equals(declared)) {
+                value = weakCast(program, inv, value, field.getType());
+            }
+            p.setValue(value);
             replacement = p;
         }
         replacement.setLocation(inv.getLocation());

@@ -4,6 +4,7 @@
 const http = require('http'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..');
 const jarRoot = path.join(root, 'build/jar-extract'), libRoot = path.join(root, 'build/lib-extract');
+const mcRoot = process.env.MC_DIR || path.join(require('os').homedir(), 'Library/Application Support/minecraft'), mcVersion = '26.3';
 let bundle = null;
 function build() {
   const entries = [], chunks = []; let off = 0;
@@ -24,6 +25,20 @@ http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
   const hdr = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cache-Control': 'no-store' };
   if (url === '/res-bundle') { if (!bundle) build(); res.writeHead(200, { ...hdr, 'Content-Type': 'application/octet-stream' }); return res.end(bundle); }
+  // Game assets from the local install (personal use; never hosted): /mc-assets/index is the version's asset index,
+  // /mc-assets/o/<hash> one object (sounds are fetched on demand, see harness/assets.js).
+  if (url === '/mc-assets/index') {
+    const id = JSON.parse(fs.readFileSync(path.join(mcRoot, 'versions', mcVersion, mcVersion + '.json'))).assetIndex.id;
+    res.writeHead(200, { ...hdr, 'Content-Type': 'application/json' });
+    return fs.createReadStream(path.join(mcRoot, 'assets/indexes', id + '.json')).pipe(res);
+  }
+  const om = /^\/mc-assets\/o\/([0-9a-f]{40})$/.exec(url);
+  if (om) {
+    const f = path.join(mcRoot, 'assets/objects', om[1].slice(0, 2), om[1]);
+    if (!fs.existsSync(f)) { res.writeHead(404, hdr); return res.end('not found'); }
+    res.writeHead(200, { ...hdr, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'max-age=31536000, immutable' });
+    return fs.createReadStream(f).pipe(res);
+  }
   // The page loads its scripts by relative path, so it must be served from /harness/, not from /.
   if (url === '/') { res.writeHead(302, { ...hdr, Location: '/harness/index.html' }); return res.end(); }
   const f = path.join(root, url);

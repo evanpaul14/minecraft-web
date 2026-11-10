@@ -12,6 +12,7 @@ public final class Boot {
         // Before anything touches the file system: worlds and options persist in IndexedDB (harness/persist.js).
         Persist.install(server);
         if (!server) Persist.restore();
+        if (!server) WebAssets.install(); // sounds.json, fonts; sound files on demand (harness/assets.js)
         // Netty's default "adaptive" allocator (built in ByteBufUtil.<clinit>) needs its MPSC recycler queues, which the web
         // build replaces with ConcurrentLinkedQueue (ClassCastException). Packets to and from the worker use plain heap buffers.
         System.setProperty("io.netty.allocator.type", "unpooled");

@@ -15,7 +15,7 @@ const cleanup = () => { try { require('child_process').execSync('pkill -f remote
 process.on('exit', cleanup);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(1));
 process.on('uncaughtException', e => { console.error(e); process.exit(1); });
-const proc = spawn(chrome, ['--headless=new', '--enable-unsafe-webgpu', '--use-angle=metal', '--remote-debugging-port=' + port,
+const proc = spawn(chrome, ['--headless=new', '--enable-unsafe-webgpu', '--autoplay-policy=no-user-gesture-required', '--use-angle=metal', '--remote-debugging-port=' + port,
   '--user-data-dir=' + profileDir, '--window-size=1280,720', 'about:blank'], { stdio: 'ignore' });
 const get = (u) => new Promise((res, rej) => http.get(u, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => res(JSON.parse(d))); }).on('error', rej));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -81,7 +81,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   if (process.env.PRE) await send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.PRE }); // e.g. PRE='globalThis.mcwebDiagnostics=1'
   if (process.env.VP) { const [w, h] = process.env.VP.split(',').map(Number); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); } // VP=1280,720 pins the viewport (canvas is 60vh)
   if (process.env.PAUSE_EXC === 'boot') { excOn = true; await send('Debugger.setPauseOnExceptions', { state: 'all' }); } // PAUSE_EXC=boot: log exception stacks from the very start of boot
-  await send('Page.navigate', { url: 'http://localhost:8099/harness/index.html' });
+  await send('Page.navigate', { url: 'http://localhost:8099/' + (process.env.PAGE || 'harness/index.html') }); // PAGE=harness/audio-test.html runs another page
   const flush = () => fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   // WAIT_FOR="re1;re2;..." makes the waits event-driven: boot ends when the log shows BOOT_FOR (default the onboarding screen) instead of after
   // `secs`, and the wait after click i ends as soon as a console line matching re_i appears (CLICK_WAIT / secs stay the timeouts).

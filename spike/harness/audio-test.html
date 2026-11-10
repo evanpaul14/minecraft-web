@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>audio.js test</title>
+<script src="audio.js"></script>
+<script>
+// Drives mcwebAudio the way com.mojang.blaze3d.audio.Channel does (AL constants as ints). Run headless with
+// PAGE=harness/audio-test.html node tools/cdp-run.cjs 12 build/audiotest ; results: console lines "TEST ..." and window.audioTest.
+(async () => {
+  const A = mcwebAudio, out = [];
+  const log = (k, v) => { out.push(k + ' ' + JSON.stringify(v)); console.log('TEST ' + k + ' ' + JSON.stringify(v)); };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const STATE = 0x1010, PROCESSED = 0x1016, PLAYING = 0x1012, PAUSED = 0x1013, STOPPED = 0x1014;
+  const rate = A.init();
+  log('init', { rate, ctx: A.state() });
+  // 0.25 s of 16-bit stereo sine as little-endian bytes
+  const pcm = (secs, hz, ch) => { const n = Math.floor(secs * 44100), b = new Int16Array(n * ch);
+    for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) b[i * ch + c] = Math.round(Math.sin(2 * Math.PI * hz * i / 44100) * 8000);
+    return new Int8Array(b.buffer); };
+  // streaming: 4 queued buffers, then pump like Channel.updateStream every 50 ms
+  const s = A.genSource();
+  A.sourcei(s, 0xD000, 0); A.sourcei(s, 0x202, 1);
+  for (let i = 0; i < 4; i++) { const b = A.genBuffer(); A.bufferData(b, 0x1103, pcm(0.25, 440, 2), 44100); A.queueBuffer(s, b); }
+  A.sourcePlay(s);
+  await sleep(400); log('dbg', A._debug(s));
+  log('stream.start', { state: A.getSourcei(s, STATE) === PLAYING });
+  let unq = 0, pumped = 0;
+  for (let t = 0; t < 40; t++) { // 2 s
+    await sleep(50);
+    const n = A.getSourcei(s, PROCESSED);
+    for (let k = 0; k < n; k++) { const id = A.unqueueBuffer(s); if (id) { A.deleteBuffer(id); unq++; } }
+    if (t < 30) for (let k = 0; k < n; k++) { const b = A.genBuffer(); A.bufferData(b, 0x1103, pcm(0.25, 440, 2), 44100); A.queueBuffer(s, b); pumped++; }
+  }
+  log('stream.after2s', { unqueued: unq, pumped, state: A.getSourcei(s, STATE), playing: A.getSourcei(s, STATE) === PLAYING });
+  A.sourcePause(s); log('stream.paused', A.getSourcei(s, STATE) === PAUSED);
+  await sleep(200);
+  A.sourcePlay(s); log('stream.resumed', A.getSourcei(s, STATE) === PLAYING);
+  await sleep(1500); // queue drains (no more pumping) -> stopped
+  log('stream.drained', { stopped: A.getSourcei(s, STATE) === STOPPED, processed: A.getSourcei(s, PROCESSED) });
+  // static mono positional, looping, then stop
+  const m = A.genSource(), mb = A.genBuffer();
+  A.bufferData(mb, 0x1101, (() => { const n = 4410, b = new Int16Array(n); for (let i = 0; i < n; i++) b[i] = Math.round(Math.sin(i / 10) * 8000); return new Int8Array(b.buffer); })(), 44100);
+  A.sourcei(m, 0xD000, 0xD003); A.sourcef(m, 0x1023, 16); A.sourcef(m, 0x1021, 1); A.sourcef(m, 0x1020, 0);
+  A.source3f(m, 0x1004, 3, 0, 0); A.sourcei(m, 0x1009, mb); A.sourcei(m, 0x1007, 1);
+  A.listener3f(0x1004, 0, 0, 0); A.listenerOrientation(0, 0, -1, 0, 1, 0);
+  A.sourcePlay(m); await sleep(400);
+  log('static.loop', { playing: A.getSourcei(m, STATE) === PLAYING });
+  A.sourceStop(m); log('static.stopped', A.getSourcei(m, STATE) === STOPPED);
+  // one-shot ends by itself
+  A.sourcei(m, 0x1007, 0); A.sourcePlay(m); await sleep(300);
+  log('static.oneshot.ended', A.getSourcei(m, STATE) === STOPPED);
+  A.deleteSource(m); A.deleteSource(s);
+  log('stats', A.stats());
+  window.audioTest = out;
+})();
+</script>
