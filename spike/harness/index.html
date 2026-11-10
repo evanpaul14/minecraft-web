@@ -89,6 +89,9 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   // Screenshots are not needed by the game at boot (the page shows them from IndexedDB itself).
   try { mcwebPersist.preloaded = (await mcwebPersist.load('vfs:')).filter(e => !e.k.startsWith('vfs:/game/screenshots/')); log('persist: loaded', mcwebPersist.preloaded.length, 'saved files'); }
   catch (e) { log('persist: cannot open IndexedDB:', e && (e.message || e)); }
+  // The game reads its lang files synchronously during the first reload: fetch the saved language's file before it starts.
+  { const opt = mcwebPersist.preloaded.find(e => e.k === 'vfs:/game/options.txt'), m = opt && /^lang:(\S+)$/m.exec(new TextDecoder().decode(opt.b));
+    if (m && await mcwebAssets.preloadLang(m[1])) log('assets: language', m[1], 'preloaded'); }
   // Compile once; the server worker (singleplayer server, see server-worker.js) instantiates the same module.
   const module = await WebAssembly.compileStreaming(fetch('/build/web/wasm-gc/mcweb-spike.wasm'), { builtins: ['js-string'] });
   const worker = new Worker('server-worker.js');

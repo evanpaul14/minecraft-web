@@ -27,7 +27,11 @@ public final class WebAssets {
     /** Every installed index key ({@code minecraft/sounds.json}, ...), for the vanilla pack's lookups and listings (JarPack). */
     static final java.util.TreeSet<String> KEYS = new java.util.TreeSet<>();
     private static final Map<String, CompletableFuture<Void>> PENDING = new HashMap<>();
+    private static final Set<String> DIRS = new HashSet<>();
+    private static final String LANG = "minecraft/lang/";
     private static boolean enabled;
+    /** The lang file fetch a resource reload must wait for (Minecraft.reloadResourcePacks), or null. */
+    private static CompletableFuture<Void> pendingLang;
 
     interface Entry extends JSObject {
         @JSProperty String getK();
@@ -44,7 +48,7 @@ public final class WebAssets {
     static void install() {
         if (!available()) return;
         enabled = true;
-        Set<String> dirs = new HashSet<>();
+        Set<String> dirs = DIRS;
         JSArray<Entry> pre = takePreloaded();
         long bytes = 0;
         for (int i = 0; i < pre.getLength(); i++) {
@@ -78,6 +82,26 @@ public final class WebAssets {
         }
     }
 
+    /**
+     * Language {@code code} was selected (LanguageManager.setSelected): fetches its lang file unless the game has it (installed,
+     * in the jar, or unknown to the asset index); the next resource reload waits for it ({@link #beforeReload}).
+     */
+    public static void selectLanguage(String code) {
+        String key = LANG + code + ".json";
+        if (!enabled || KEYS.contains(key) || Resources.exists("assets/" + key)) return;
+        if (!request(key)) return; // not in the asset index
+        CompletableFuture<Void> f = PENDING.computeIfAbsent(key, k -> new CompletableFuture<>());
+        pendingLang = f;
+        System.out.println("[assets] fetching " + key);
+    }
+
+    /** What a resource reload must wait for first: a lang file still being fetched, or null. */
+    public static CompletableFuture<Void> beforeReload() {
+        CompletableFuture<Void> f = pendingLang;
+        if (f != null && f.isDone()) pendingLang = f = null;
+        return f;
+    }
+
     /** Completes once the asset with this index key (e.g. {@code minecraft/sounds/random/click.ogg}) holds its real bytes. */
     public static CompletableFuture<Void> ensure(String key) {
         if (!enabled || !LAZY.contains(key)) return DONE;
@@ -97,7 +121,10 @@ public final class WebAssets {
             Entry e = done.get(i);
             String k = e.getK();
             Int8Array b = e.getB();
-            if (b != null) write(k, b.copyToJavaArray(), null);
+            if (b != null) {
+                write(k, b.copyToJavaArray(), k.startsWith(LANG) ? DIRS : null);
+                if (k.startsWith(LANG)) { KEYS.add(k); System.out.println("[assets] " + k + " installed (" + b.getLength() / 1024 + " KB)"); }
+            }
             LAZY.remove(k); // fetched (or failed for good): open the file as it is from now on
             CompletableFuture<Void> f = PENDING.remove(k);
             if (f != null) f.complete(null);

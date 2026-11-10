@@ -110,7 +110,8 @@ public final class WebHost {
     @JSBody(params = "t", script = "mcwebHost.setTitle(t);") public static native void setTitle(String t);
     @JSBody(params = {"w", "h"}, script = "mcwebHost.setSize(w, h);") public static native void setSize(int w, int h);
     @JSBody(params = {"x", "y"}, script = "mcwebHost.setPosition(x, y);") public static native void setPosition(int x, int y);
-    @JSBody(params = "on", script = "mcwebHost.setFullscreen(on);") public static native void setFullscreen(boolean on);
+    /** False when the browser cannot even be asked (no user activation); see web-host.js setFullscreen. */
+    @JSBody(params = "on", script = "return mcwebHost.setFullscreen(on) !== false;") public static native boolean setFullscreen(boolean on);
     @JSBody(script = "return mcwebHost.fullscreen;") public static native boolean isFullscreen();
     @JSBody(params = "on", script = "mcwebHost.setMouseGrab(on);") public static native void setMouseGrab(boolean on);
     @JSBody(params = "on", script = "mcwebHost.setRelativeMouse(on);") public static native void setRelativeMouse(boolean on);

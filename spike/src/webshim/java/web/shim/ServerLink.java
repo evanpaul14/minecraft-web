@@ -34,6 +34,10 @@ public final class ServerLink {
 
     /** The open worker world's MOTD (the page has no IntegratedServer to ask). */
     static String motd() { return motd; }
+
+    /** icon.png of the world being played (written on the page; the world list reads it from there), or null. */
+    private static Path icon;
+    static Path iconFile() { return icon != null && inWorkerWorld(Minecraft.getInstance()) ? icon : null; }
     private static boolean sentPause;
 
     /** True while the client plays a world served by the worker. */
@@ -116,6 +120,7 @@ public final class ServerLink {
             motd = mc.getUser().getName() + " - " + data.getLevelName(); // as WorkerServer.initServer
             access.saveDataTag(data);
             Path root = access.getLevelPath(LevelResource.ROOT).toAbsolutePath().normalize();
+            icon = access.getIconFile().orElse(root.resolve("icon.png"));
             // The integrated server would write these from memory on its first save; the worker reads them from disk.
             LevelStorageSource.writeWorldGenSettings(worldStem.registries().compositeAccess(), root, worldStem.worldDataAndGenSettings().genSettings());
             if (gameRules.isPresent()) LevelStorageSource.writeGameRules(data, root, gameRules.get());

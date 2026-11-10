@@ -15,7 +15,9 @@ const cleanup = () => { try { require('child_process').execSync('pkill -f remote
 process.on('exit', cleanup);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(1));
 process.on('uncaughtException', e => { console.error(e); process.exit(1); });
-const proc = spawn(chrome, ['--headless=new', '--enable-unsafe-webgpu', '--autoplay-policy=no-user-gesture-required', '--use-angle=metal', '--remote-debugging-port=' + port,
+// HEADED=1 opens a real Chrome window instead of headless (for what headless refuses: fullscreen, pointer lock). CDP input
+// events count as user activation there.
+const proc = spawn(chrome, [...(process.env.HEADED ? ['--no-first-run', '--no-default-browser-check'] : ['--headless=new']), '--enable-unsafe-webgpu', '--autoplay-policy=no-user-gesture-required', '--use-angle=metal', '--remote-debugging-port=' + port,
   '--user-data-dir=' + profileDir, '--window-size=1280,720', 'about:blank'], { stdio: 'ignore' });
 const get = (u) => new Promise((res, rej) => http.get(u, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => res(JSON.parse(d))); }).on('error', rej));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -118,10 +120,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   if (waitFor.length > clickIdx) { const end = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]); if (end) fs.writeFileSync(prefix + '-end.png', Buffer.from(end.data, 'base64')); } // end-state screenshot
   // POST="key=Escape;wait=re;sleep=5;..." steps after the end state: key presses (CDP key events), waits for a log line (up to
   // CLICK_WAIT secs, searching only lines logged after the step starts) and plain sleeps. Each step is logged as 'POST ...'.
-  // Also: click=x,y (mouse click), shot=name (screenshot <prefix>-<name>.png), eval=expr (logged as 'EVAL: <json>').
+  // Also: click=x,y (mouse click), shot=name (screenshot <prefix>-<name>.png), eval=expr (logged as 'EVAL: <json>'),
+  // cdp=Method [json params] (raw CDP call on the page, logged as 'CDP: <result>').
   // Steps are separated by ';', so an eval expression cannot contain one.
   // A wait also sees lines logged since the previous step started (a reply to a key press can arrive before the wait begins).
   const keyCodes = { Escape: 27, Enter: 13, Tab: 9, Space: 32 };
+  for (let i = 1; i <= 12; i++) keyCodes['F' + i] = 111 + i; // key=F11
   let prevFrom = lines.length;
   for (const step of (process.env.POST || '').split(';').filter(Boolean)) {
     const [k, v] = [step.slice(0, step.indexOf('=')), step.slice(step.indexOf('=') + 1)];
@@ -138,6 +142,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); }
     else if (k === 'shot') { const r = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]);
       if (r) fs.writeFileSync(`${prefix}-${v}.png`, Buffer.from(r.data, 'base64')); else lines.push('NOTE: screenshot timed out'); }
+    else if (k === 'cdp') { const [method, json] = [v.split(' ')[0], v.slice(v.indexOf(' ') + 1)]; // cdp=Page.bringToFront or cdp=Domain.method {"json":"params"}
+      lines.push('CDP: ' + JSON.stringify(await send(method, v.includes(' ') ? JSON.parse(json) : {}))); }
     else if (k === 'eval') { const r = await Promise.race([send('Runtime.evaluate', { expression: v, awaitPromise: true, returnByValue: true }), sleep(20000).then(() => null)]);
       lines.push('EVAL: ' + (r ? JSON.stringify(r.result && (r.result.value ?? r.result.description)) : 'timed out')); }
     flush();

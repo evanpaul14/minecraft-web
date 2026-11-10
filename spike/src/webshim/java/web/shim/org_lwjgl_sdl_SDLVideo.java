@@ -39,7 +39,7 @@ public final class org_lwjgl_sdl_SDLVideo {
     public static boolean override_SDL_SetWindowPosition(long window, int x, int y) { WebHost.setPosition(x, y); return true; }
     public static boolean override_SDL_SetWindowMinimumSize(long window, int w, int h) { return true; }
     public static boolean override_SDL_SetWindowMaximumSize(long window, int w, int h) { return true; }
-    public static boolean override_SDL_SetWindowFullscreen(long window, boolean fullscreen) { WebHost.setFullscreen(fullscreen); return true; }
+    public static boolean override_SDL_SetWindowFullscreen(long window, boolean fullscreen) { return WebHost.setFullscreen(fullscreen); }
     public static boolean override_SDL_SetWindowBordered(long window, boolean bordered) { return true; }
     public static boolean override_SDL_SetWindowMouseGrab(long window, boolean grabbed) { WebHost.setMouseGrab(grabbed); return true; }
     public static boolean override_SDL_SyncWindow(long window) { return true; }

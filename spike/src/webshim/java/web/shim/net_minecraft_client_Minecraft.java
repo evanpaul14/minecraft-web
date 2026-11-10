@@ -39,4 +39,14 @@ public final class net_minecraft_client_Minecraft {
         ServerLink.syncPause(self, worker);
         return worker;
     }
+
+    /**
+     * A language picked on the language screen may not have its lang file yet (fetched on demand, WebAssets.selectLanguage): the
+     * reload the screen starts right after waits for it, otherwise the new language would load without its translations.
+     */
+    public static java.util.concurrent.CompletableFuture<Void> override_reloadResourcePacks(Minecraft self) {
+        java.util.concurrent.CompletableFuture<Void> wait = WebAssets.beforeReload();
+        if (wait == null) return self.reloadResourcePacks();
+        return wait.thenCompose(v -> self.reloadResourcePacks());
+    }
 }

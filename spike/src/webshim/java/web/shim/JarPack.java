@@ -32,13 +32,18 @@ final class JarPack {
 
     static IoSupplier<InputStream> root(String[] parts) {
         String path = String.join("/", parts);
-        return Resources.exists(path) ? supplier(path) : null;
+        if (Resources.exists(path)) return supplier(path);
+        // The root pack.mcmeta of the asset index carries the language list (LanguageMetadataSection), as on desktop.
+        return asset(path);
     }
 
     static IoSupplier<InputStream> resource(PackType type, Identifier id) {
         String path = type.getDirectory() + "/" + id.getNamespace() + "/" + id.getPath();
-        if (Resources.exists(path)) return supplier(path);
-        return type == PackType.CLIENT_RESOURCES ? asset(id.getNamespace() + "/" + id.getPath()) : null;
+        // The asset index wins over the jar, as on desktop (its asset path is a later layer of the vanilla pack): the jar's
+        // title panorama (panorama_0..5, overlay) is 1x1 placeholders, the real images are only in the index.
+        IoSupplier<InputStream> a = type == PackType.CLIENT_RESOURCES ? asset(id.getNamespace() + "/" + id.getPath()) : null;
+        if (a != null) return a;
+        return Resources.exists(path) ? supplier(path) : null;
     }
 
     /**
@@ -66,8 +71,10 @@ final class JarPack {
         String base = type.getDirectory() + "/" + namespace + "/";
         String from = base + prefix + "/";
         SortedSet<String> tail = Resources.index().tailSet(from);
+        boolean client = type == PackType.CLIENT_RESOURCES;
         for (String path : tail) {
             if (!path.startsWith(from)) break;
+            if (client && WebAssets.KEYS.contains(namespace + "/" + path.substring(base.length()))) continue; // listed below
             Identifier id = Identifier.tryBuild(namespace, path.substring(base.length()));
             if (id != null) output.accept(id, supplier(path));
         }
@@ -75,7 +82,6 @@ final class JarPack {
         String key = namespace + "/" + prefix + "/";
         for (String k : WebAssets.KEYS.tailSet(key)) {
             if (!k.startsWith(key)) break;
-            if (Resources.exists(base + k.substring(namespace.length() + 1))) continue; // the jar's copy wins
             Identifier id = Identifier.tryBuild(namespace, k.substring(namespace.length() + 1));
             if (id != null) output.accept(id, asset(k));
         }

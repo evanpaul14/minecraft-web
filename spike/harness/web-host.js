@@ -411,19 +411,26 @@
     setSize(w, h) { if (host.headless) { host.width = w; host.height = h; } },
     setPosition(x, y) { if (host.headless) { host.x = x; host.y = y; } },
     // Entering fullscreen needs a user gesture. The game asks from its frame loop, after the key or click that caused it
-    // (the click's activation usually still holds); F11 is also handled inside the key handler itself (see onKey). When there
-    // is no activation the request is not made at all: the game keeps its windowed state and retries on the next toggle.
+    // (the click's activation usually still holds); F11 is also handled inside the key handler itself (see onKey).
+    // Returns false when no request can be made (no activation): the game then takes its own failure path (Window.setMode logs
+    // "Couldn't enter fullscreen" and resets the request), so it neither believes it is fullscreen nor retries every frame.
+    // A request the browser refuses later is reported as a leave-fullscreen event: the game re-reads the windowed state
+    // (Window.updateFullscreenState) and resets its option.
     fsPending: false, fsWarned: false,
     setFullscreen(on) {
-      if (host.headless) { host.fullscreen = on; return; }
-      if (!on) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); return; }
-      if (document.fullscreenElement || host.fsPending) return;
+      if (host.headless) { host.fullscreen = on; return true; }
+      if (!on) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); return true; }
+      if (document.fullscreenElement || host.fsPending) return true;
       if (navigator.userActivation && !navigator.userActivation.isActive) {
         if (!host.fsWarned) { host.fsWarned = true; console.warn('[host] fullscreen needs a click or key press first (browser rule)'); }
-        return;
+        return false;
       }
       host.fsPending = true;
-      host.canvas.requestFullscreen().catch(e => console.warn('[host] fullscreen refused:', e && e.message)).finally(() => { host.fsPending = false; });
+      host.canvas.requestFullscreen().catch(e => {
+        console.warn('[host] fullscreen refused:', e && e.message);
+        if (!document.fullscreenElement) { host.fullscreen = false; host.push({ t: 536 }); }
+      }).finally(() => { host.fsPending = false; });
+      return true;
     },
     setMouseGrab() {},
     setRelativeMouse(on) {

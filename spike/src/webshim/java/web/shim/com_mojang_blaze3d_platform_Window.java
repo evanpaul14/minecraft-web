@@ -30,9 +30,9 @@ public final class com_mojang_blaze3d_platform_Window {
     public static boolean override_applyBorderlessFullscreen(Window self) { return browserFullscreen(); }
     public static boolean override_applyBorderlessFullscreenWindow(Window self) { return browserFullscreen(); }
 
+    /** False when the browser cannot be asked (no user activation): vanilla setMode then keeps the windowed state. */
     private static boolean browserFullscreen() {
-        WebHost.setFullscreen(true);
-        return true;
+        return WebHost.setFullscreen(true);
     }
 
     /** Page icons come from the HTML, not the game's resource pack. */
