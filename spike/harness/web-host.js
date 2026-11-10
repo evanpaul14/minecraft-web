@@ -108,14 +108,19 @@
       host.gpuContext = host.gpuContext || host.canvas.getContext('webgpu');
       host.gpuContext.configure({ device: host.gpuDevice, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: 'opaque' });
     },
-    surfaceAcquire() { if (host.gpuContext) host.surfaceTex = host.gpuContext.getCurrentTexture(); },
+    // The canvas texture is NOT taken here: the game frame can suspend its fiber between acquire and blit (join/park/
+    // WebYield sleep back to the event loop), and the browser presents an acquired canvas texture at its next paint
+    // whether or not anything was drawn, flashing black, after which the late blit hits an expired texture. So the
+    // texture is fetched in surfaceBlit, in the same task that draws into it.
+    surfaceAcquire() { host.surfaceTex = host.gpuContext ? true : null; },
     stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0 },
     surfacePresent() {
       if (++host.stats.frames % 120 === 1) console.log('[gpu] stats', JSON.stringify(host.stats));
-      if (host.gpuContext && host.surfaceTex && !host.surfaceBlitted) {
-        // Nothing was blitted this frame: clear so the canvas shows life.
+      // Nothing was blitted this frame: leave the last presented frame on screen; before the first blit, clear so the
+      // canvas shows life.
+      if (host.gpuContext && host.surfaceTex && !host.surfaceBlitted && host.stats.blits === 0) {
         const enc = host.gpuDevice.createCommandEncoder();
-        enc.beginRenderPass({ colorAttachments: [{ view: host.surfaceTex.createView(), clearValue: { r: 0.1, g: 0.1, b: 0.15, a: 1 }, loadOp: 'clear', storeOp: 'store' }] }).end();
+        enc.beginRenderPass({ colorAttachments: [{ view: host.gpuContext.getCurrentTexture().createView(), clearValue: { r: 0.1, g: 0.1, b: 0.15, a: 1 }, loadOp: 'clear', storeOp: 'store' }] }).end();
         host.gpuDevice.queue.submit([enc.finish()]);
       }
       host.surfaceTex = null;
@@ -162,7 +167,7 @@
         { binding: 0, resource: t.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1, baseMipLevel: 0, mipLevelCount: 1 }) },
         { binding: 1, resource: host.blitSampler }] });
       const enc = dev.createCommandEncoder();
-      const pass = enc.beginRenderPass({ colorAttachments: [{ view: host.surfaceTex.createView(), loadOp: 'clear', storeOp: 'store',
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: host.gpuContext.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
         clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
       pass.setPipeline(host.blitPipe); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
       dev.queue.submit([enc.finish()]);

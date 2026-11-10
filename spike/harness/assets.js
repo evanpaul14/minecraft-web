@@ -19,7 +19,7 @@ globalThis.mcwebAssets = (() => {
     .catch(e => { console.warn('[assets] cache unavailable: ' + (e && e.message)); return null; }));
 
   async function fetchObject(hash) {
-    const url = '/mc-assets/o/' + hash, c = await cache();
+    const url = new URL('../mc-assets/o/' + hash, location.href).href, c = await cache();
     let r = c && await c.match(url).catch(() => undefined);
     if (r) stats.cacheHits++;
     else {
@@ -31,7 +31,7 @@ globalThis.mcwebAssets = (() => {
   }
 
   async function fetchIndex() {
-    const url = '/mc-assets/index', c = await cache();
+    const url = new URL('../mc-assets/index', location.href).href, c = await cache();
     try {
       const r = await fetch(url);
       if (!r.ok) throw new Error('asset index: HTTP ' + r.status);

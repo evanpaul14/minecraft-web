@@ -10,7 +10,7 @@
     const q = new URLSearchParams(location.search).get('proxy');
     if (q) return q;
     if (globalThis.mcwebProxyUrl) return globalThis.mcwebProxyUrl;
-    return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/mc-proxy';
+    return new URL('../mc-proxy', location.href).href.replace(/^http/, 'ws'); // relative to harness/, so it works under a path prefix
   };
   const reasonFor = (ev, opened) => {
     if (ev.reason) return ev.reason;

@@ -43,9 +43,15 @@ const server = http.createServer((req, res) => {
     return fs.createReadStream(f).pipe(res);
   }
   // The page loads its scripts by relative path, so it must be served from /harness/, not from /.
-  if (url === '/') { res.writeHead(302, { ...hdr, Location: '/harness/index.html' }); return res.end(); }
+  if (url === '/') { res.writeHead(302, { ...hdr, Location: 'harness/index.html' }); return res.end(); }
   const f = path.join(root, url);
   if (!f.startsWith(root) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { res.writeHead(404, hdr); return res.end('not found'); }
+  // The wasm module is 145-175 MB: let the browser keep it and revalidate (304 until a rebuild), which matters over a tunnel.
+  if (f.endsWith('.wasm')) {
+    const tag = '"' + fs.statSync(f).mtimeMs.toString(36) + '"';
+    hdr['Cache-Control'] = 'no-cache'; hdr.ETag = tag;
+    if (req.headers['if-none-match'] === tag) { res.writeHead(304, hdr); return res.end(); }
+  }
   res.writeHead(200, { ...hdr, 'Content-Type': types[path.extname(f)] || 'application/octet-stream' });
   fs.createReadStream(f).pipe(res);
 });

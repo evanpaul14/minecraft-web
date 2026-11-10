@@ -13,7 +13,7 @@
     if (url.origin === location.origin) return open.call(this, m, u, ...r);
     if ((url.protocol === 'https:' || url.protocol === 'http:') && allowed(url.hostname)) { // the relay upgrades http (texture URLs) to https
       stats.relayed++;
-      return open.call(this, m, location.origin + '/mc-http?u=' + encodeURIComponent(url.href), ...r);
+      return open.call(this, m, new URL('../mc-http', location.href).href + '?u=' + encodeURIComponent(url.href), ...r);
     }
     stats.refused++;
     throw new Error('network disabled: ' + u);

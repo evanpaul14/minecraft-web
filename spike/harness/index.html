@@ -75,7 +75,7 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   // Assets outside the jar (sounds.json, fonts; sounds load on demand), see assets.js. Fetched alongside the bundle.
   const assetsReady = mcwebAssets.boot().then(s => log('assets:', s.preloaded, 'files,', (s.preloadBytes / 1e6).toFixed(1), 'MB preloaded'),
     e => log('assets: unavailable (' + (e && e.message) + '): no sounds'));
-  const bundle = await (await fetch('/res-bundle')).arrayBuffer();
+  const bundle = await (await fetch('../res-bundle')).arrayBuffer();
   log('resource bundle:', mcwebInstallBundle(bundle), 'files');
   await assetsReady;
   mcwebShaderXlatInit(await (await fetch('shaderxlat.wasm')).arrayBuffer());
@@ -91,7 +91,7 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   // ?wasm=name loads build/web/wasm-gc/<name>.wasm instead (e.g. a wasm-opt output, tools/wasm-opt.sh) for A/B runs.
   const wasmName = (new URLSearchParams(location.search).get('wasm') || 'mcweb-spike').replace(/[^\w.-]/g, '');
   log('wasm:', wasmName);
-  const module = await WebAssembly.compileStreaming(fetch('/build/web/wasm-gc/' + wasmName + '.wasm'), { builtins: ['js-string'] });
+  const module = await WebAssembly.compileStreaming(fetch('../build/web/wasm-gc/' + wasmName + '.wasm'), { builtins: ['js-string'] });
   const worker = new Worker('server-worker.js');
   globalThis.mcwebNet = mcwebMakeNet(worker);
   worker.onmessage = (e) => {
