@@ -88,7 +88,10 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   { const opt = mcwebPersist.preloaded.find(e => e.k === 'vfs:/game/options.txt'), m = opt && /^lang:(\S+)$/m.exec(new TextDecoder().decode(opt.b));
     if (m && await mcwebAssets.preloadLang(m[1])) log('assets: language', m[1], 'preloaded'); }
   // Compile once; the server worker (singleplayer server, see server-worker.js) instantiates the same module.
-  const module = await WebAssembly.compileStreaming(fetch('/build/web/wasm-gc/mcweb-spike.wasm'), { builtins: ['js-string'] });
+  // ?wasm=name loads build/web/wasm-gc/<name>.wasm instead (e.g. a wasm-opt output, tools/wasm-opt.sh) for A/B runs.
+  const wasmName = (new URLSearchParams(location.search).get('wasm') || 'mcweb-spike').replace(/[^\w.-]/g, '');
+  log('wasm:', wasmName);
+  const module = await WebAssembly.compileStreaming(fetch('/build/web/wasm-gc/' + wasmName + '.wasm'), { builtins: ['js-string'] });
   const worker = new Worker('server-worker.js');
   globalThis.mcwebNet = mcwebMakeNet(worker);
   worker.onmessage = (e) => {

@@ -604,3 +604,23 @@ Goal: everything for multiplayer and profiles that needs no Microsoft account: t
 - **Skins:** player heads, skulls and online profiles carry signed textures, which vanilla now resolves and downloads through the relay (signatures checked with the services' public keys). Downloaded skins failed in `NativeImage.read(byte[])` (small images go through a MemoryStack buffer: "memAddress of a non-array buffer"); `override_read(byte[])` uses a NativeHeap block. `?username=Name` on the page launches with `--username Name`, and `SkinManager.override_get` gives profiles of that name without textures (offline servers, the integrated server) the real account's textures (`profileResolver().fetchByName`). Run k4 (`?username=Notch`, offline local server, op): third-person back view shows Notch's skin; `/give @s player_head[profile=jeb_]` fetched jeb_'s profile, skin and cape with no texture errors.
 - **Driver (`cdp-run.cjs`):** `key=` now sends proper codes for digits and `. : / - _ , [ ] = @` and a literal space (`key= `); before, digits and punctuation never reached the game (`Key1` is not a DOM code) and `key=Space` typed nothing.
 - **Known gaps:** sign-in (Microsoft device code, Xbox Live, Minecraft token) and so a real session join; profile key pairs / chat signing; `hasJoined` on the integrated server; CFB8 throughput not measured in wasm (JVM: ~15 MB/s); first-person and front-view screenshots are sometimes black in headless runs (the next capture is fine; seen in k1/k3/k4, not investigated); `minecraft.net` in the relay allow-list also lets Realms requests through (they fail with 401 offline); LAN discovery off.
+
+### Iteration 51 (Phase 7): server tick, binaryen wasm-opt
+
+Goal: the ~35-45 ms server tick once ~950 chunks are loaded and mobs have spawned (iteration 45: entity ticking ~50% of worker CPU, TeaVM fiber bookkeeping ~12-15%).
+
+- **Tooling:** `tools/bench-tick.sh <run> [wasm]` reopens one saved world (Chrome profile `build/bench-template`, copied fresh per run; same seed and start time, mobs still random) and profiles the worker 60-180 s after the join. `?wasm=<name>` on the page loads `build/web/wasm-gc/<name>.wasm` for A/B runs. `tools/prof-callers.cjs` groups the self time of matching frames (default: `Fiber::*`, `dummyInitializer`) by caller; `tools/prof-tree.cjs` breaks one function's inclusive time down by callee. `tools/wasm-funcsizes.cjs` lists the largest bodies / most locals with names and checks V8's per-function limits.
+- **Baseline profile (t1/b0):** entity ticking 82% of `ServerLevel.tick`; `Entity.collide` ~14% of the worker, mostly `BlockCollisions` block lookups (`LevelChunk/LevelChunkSection.getBlockState`, `PalettedContainer.get`, `ServerChunkCache.getChunk` per block); fiber bookkeeping 14.5-18.7%; `Profiler.get` (a ThreadLocal lookup while the tick's profiler is installed) ~1-2%.
+- **Why the build is unoptimised:** `optimization = NONE` and `fastGlobalAnalysis = true` (iteration 30: precise analysis ran 87 min without finishing). So the post-pass is binaryen's `wasm-opt` on the finished module (`tools/wasm-opt.sh`, needs ~4 GB; run with Chrome closed).
+  - `-O2`: 15 min, 4.4 GB, wrote an empty file (not investigated).
+  - `--inlining-optimizing`: V8 refused the module: uncapped one-caller inlining built an 8.6 MB function (limit 7,654,321 B). With `-ocimfs=2000`: one function with 52,750 locals (limit 50,000: `BlockStateData.bootstrap3_2`). Adding `--coalesce-locals` fixed it (52 locals).
+- **Results (ms per tick, same world, one run each):**
+
+| Build | wasm-opt | Size | ~950 chunks | ~1015 chunks | Fiber helpers as calls |
+|---|---|---|---|---|---|
+| b0, TeaVM output | - | 176 MB | 34-37 | 39-41 | 14.5% |
+| b1, `-ocimfs=2000 --inlining-optimizing --coalesce-locals` | 8 min | 145 MB | 29-32 | 37-39 | 15.3% |
+| b2, b1 + `-aimfs=30` | 33 min | 173 MB | 26-31 | 34-36 | 5.1% |
+
+  The fiber helpers are 11-26 byte functions, above binaryen's always-inline size (2), so only `-aimfs=30` inlined them; that removed the calls but the tick gained only ~8% more, so most of the bookkeeping cost is the checks themselves. wasm-opt is worth ~15-25% on the tick; b1's settings are the default of `tools/wasm-opt.sh` (optional step; the dev build is unchanged, `?wasm=mcweb-inl` picks the output).
+- **Next:** a non-blocking path for loaded chunks in collision lookups (`ServerChunkCache.getChunk` is async because it may wait for a load, so the whole collision path pays fiber checks); `Profiler.get`; then startup time (compile time of the smaller module).
