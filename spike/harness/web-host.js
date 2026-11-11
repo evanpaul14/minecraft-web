@@ -138,7 +138,11 @@
     // whether or not anything was drawn, flashing black, after which the late blit hits an expired texture. So the
     // texture is fetched in surfaceBlit, in the same task that draws into it.
     surfaceAcquire() { host.surfaceTex = host.gpuContext ? true : null; },
-    stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0, regionClears: 0 },
+    stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0, regionClears: 0, bgHits: 0, bgMisses: 0 },
+    // Ids for GPU objects (bind group cache keys, see passReady).
+    oidMap: new WeakMap(), nextOid: 1,
+    oid(o) { let i = host.oidMap.get(o); if (i === undefined) { i = host.nextOid++; host.oidMap.set(o, i); } return i; },
+    bgCacheEpoch: 0, bgCacheSize: 0, BG_CACHE_MAX: 8192,
     frameTimes: [],
     surfacePresent() {
       if (++host.stats.frames % 120 === 1) console.log('[gpu] stats', JSON.stringify(host.stats));
@@ -458,21 +462,38 @@
           if (!p.inst) { host.stats.dropped++; return false; }
           p.rp.setPipeline(p.inst);
         }
-        const entries = [];
+        const entries = [], L = p.pipe.layouts.get(p.mask);
+        let key = '';
         for (const u of p.pipe.d.uniforms) {
           const bd = p.binds[u.b];
           if (!bd) { host.warn('missing uniform ' + u.name + ' for ' + p.pipe.d.name); return false; }
           if (u.kind === 'tex') {
             if (bd.tex === undefined) { host.warn('uniform ' + u.name + ' is not a texture'); return false; }
-            entries.push({ binding: 2 * u.b, resource: p.pipe.cube.has(2 * u.b) ? host.texViewCube(bd.tex, bd.mip, bd.n) : host.texView(bd.tex, bd.mip, bd.n) });
-            entries.push({ binding: 2 * u.b + 1, resource: p.mask.includes(',' + u.b + ',') ? host.nearestSampler() : host.samplers.get(bd.sampler) });
+            const view = p.pipe.cube.has(2 * u.b) ? host.texViewCube(bd.tex, bd.mip, bd.n) : host.texView(bd.tex, bd.mip, bd.n);
+            const smp = p.mask.includes(',' + u.b + ',') ? host.nearestSampler() : host.samplers.get(bd.sampler);
+            entries.push({ binding: 2 * u.b, resource: view }, { binding: 2 * u.b + 1, resource: smp });
+            key += host.oid(view) + '/' + host.oid(smp) + ',';
           } else {
             const b = host.buffers.get(bd.buf);
             if (!b) { host.warn('uniform ' + u.name + ' has no buffer'); return false; }
-            entries.push({ binding: 2 * u.b, resource: { buffer: b, offset: bd.offset, size: Math.min(Math.max(16, (bd.size + 15) & ~15), b.size - bd.offset) } });
+            const size = Math.min(Math.max(16, (bd.size + 15) & ~15), b.size - bd.offset);
+            entries.push({ binding: 2 * u.b, resource: { buffer: b, offset: bd.offset, size } });
+            key += host.oid(b) + ':' + bd.offset + ':' + size + ',';
           }
         }
-        p.bg = host.gpuDevice.createBindGroup({ layout: p.pipe.layouts.get(p.mask).bgl, entries });
+        // Bind groups are cached per layout by the identities of what they bind (GPU objects get ids on first use, so a
+        // destroyed and recreated buffer or texture never matches an old entry). The cache is dropped whole when it grows
+        // past BG_CACHE_MAX, which bounds the references it keeps to resources the game has since freed.
+        let cache = L.bgCache;
+        if (!cache || host.bgCacheEpoch !== L.bgEpoch) { cache = L.bgCache = new Map(); L.bgEpoch = host.bgCacheEpoch; }
+        let bg = host.bgCacheOff ? undefined : cache.get(key); // mcwebHost.bgCacheOff = true: A/B without the cache
+        if (bg) host.stats.bgHits++;
+        else {
+          bg = host.gpuDevice.createBindGroup({ layout: L.bgl, entries });
+          cache.set(key, bg); host.stats.bgMisses++;
+          if (++host.bgCacheSize > host.BG_CACHE_MAX) { host.bgCacheEpoch++; host.bgCacheSize = 0; }
+        }
+        p.bg = bg;
         p.bgDirty = false;
         p.rp.setBindGroup(0, p.bg);
       }

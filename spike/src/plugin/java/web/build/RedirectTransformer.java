@@ -528,17 +528,20 @@ final class RedirectTransformer implements ClassHolderTransformer {
         org.teavm.model.FieldReader field = ownerClass == null ? null : ownerClass.getField(name);
         if (field == null) throw new IllegalStateException("access bridge: no field " + owner + "." + name);
         org.teavm.model.FieldReference fref = field.getReference();
+        // A receiver passed as Object (private nested owners the shim cannot name) is cast back for WasmGC.
+        Variable self = inv.getArguments().get(0);
+        if (!ref.parameterType(0).equals(ValueType.object(owner))) self = weakCast(program, inv, self, ValueType.object(owner));
         Instruction replacement;
         if (get) {
             org.teavm.model.instructions.GetFieldInstruction g = new org.teavm.model.instructions.GetFieldInstruction();
-            g.setInstance(inv.getArguments().get(0));
+            g.setInstance(self);
             g.setField(fref);
             g.setFieldType(field.getType());
             g.setReceiver(inv.getReceiver());
             replacement = g;
         } else {
             org.teavm.model.instructions.PutFieldInstruction p = new org.teavm.model.instructions.PutFieldInstruction();
-            p.setInstance(inv.getArguments().get(0));
+            p.setInstance(self);
             p.setField(fref);
             p.setFieldType(field.getType());
             Variable value = inv.getArguments().get(1);
