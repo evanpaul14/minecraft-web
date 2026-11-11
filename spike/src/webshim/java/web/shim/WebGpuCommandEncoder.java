@@ -90,7 +90,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
     private static void clearColor(WebGpuTexture t, Vector4fc c, int mip, int x0, int y0, int w, int h) {
         if (t.gpuOwned()) {
             int id = t.sync();
-            if (id >= 0) WebHost.texClear(id, mip, c.x(), c.y(), c.z(), c.w(), false, 0);
+            if (id >= 0) WebHost.texClear(id, mip, c.x(), c.y(), c.z(), c.w(), false, 0, x0, y0, w, h);
             return;
         }
         GpuFormat f = t.getFormat();
@@ -111,7 +111,7 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
     private static void clearDepth(WebGpuTexture t, double d, int mip, int x0, int y0, int w, int h) {
         if (t.gpuOwned()) {
             int id = t.sync();
-            if (id >= 0) WebHost.texClear(id, mip, 0, 0, 0, 0, true, d);
+            if (id >= 0) WebHost.texClear(id, mip, 0, 0, 0, 0, true, d, x0, y0, w, h);
             return;
         }
         GpuFormat f = t.getFormat();

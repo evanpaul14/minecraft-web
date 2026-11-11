@@ -138,7 +138,7 @@
     // whether or not anything was drawn, flashing black, after which the late blit hits an expired texture. So the
     // texture is fetched in surfaceBlit, in the same task that draws into it.
     surfaceAcquire() { host.surfaceTex = host.gpuContext ? true : null; },
-    stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0 },
+    stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0, regionClears: 0 },
     frameTimes: [],
     surfacePresent() {
       if (++host.stats.frames % 120 === 1) console.log('[gpu] stats', JSON.stringify(host.stats));
@@ -260,17 +260,66 @@
       if (!v) { v = host.textures.get(id).createView({ dimension: 'cube', baseArrayLayer: 0, arrayLayerCount: 6, baseMipLevel: mip, mipLevelCount: n }); host.texViews.set(key, v); }
       return v;
     },
-    // Whole-mip clear outside a render pass (color: [r,g,b,a]; depth: a number).
-    texClear(id, mip, r, g, b, a, isDepth, depth) {
+    // Clear outside a render pass (color: [r,g,b,a]; depth: a number). w/h < 0 (or a rectangle covering the mip) clears the
+    // whole mip with a load op; a smaller rectangle is drawn as a scissored quad, since load-op clears ignore the scissor.
+    // The GUI item atlas clears one slot before drawing each item into it: a whole-mip clear there erased every other item.
+    texClear(id, mip, r, g, b, a, isDepth, depth, x, y, w, h) {
       const t = host.textures.get(id);
       if (!t) return;
+      const mw = Math.max(1, t.width >> mip), mh = Math.max(1, t.height >> mip);
+      if (w !== undefined && w >= 0 && h >= 0) {
+        const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(mw, x + w), y1 = Math.min(mh, y + h);
+        if (x1 <= x0 || y1 <= y0) return;
+        if (x0 > 0 || y0 > 0 || x1 < mw || y1 < mh) { host.texClearRegion(t, mip, r, g, b, a, isDepth, depth, x0, y0, x1 - x0, y1 - y0); return; }
+      }
       const view = t.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
       const enc = host.gpuDevice.createCommandEncoder();
       const desc = isDepth
         ? { colorAttachments: [], depthStencilAttachment: { view, depthClearValue: depth, depthLoadOp: 'clear', depthStoreOp: 'store' } }
         : { colorAttachments: [{ view, clearValue: { r, g, b, a }, loadOp: 'clear', storeOp: 'store' }] };
+      if (isDepth && t.format.includes('stencil')) { desc.depthStencilAttachment.stencilLoadOp = 'load'; desc.depthStencilAttachment.stencilStoreOp = 'store'; }
       enc.beginRenderPass(desc).end();
       host.gpuDevice.queue.submit([enc.finish()]);
+    },
+    // A quad over the scissored rectangle: color pipelines write the uniform color, depth pipelines (no fragment stage) put
+    // the clear depth in the vertex z with depthCompare 'always'. Pipelines are cached per format.
+    texClearRegion(t, mip, r, g, b, a, isDepth, depth, x, y, w, h) {
+      const dev = host.gpuDevice;
+      if (!host.clearRegion) {
+        const mod = dev.createShaderModule({ code: `
+          struct U { color: vec4f, depth: f32 };
+          @group(0) @binding(0) var<uniform> u: U;
+          @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+            var p = array(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
+            return vec4f(p[i], u.depth, 1);
+          }
+          @fragment fn fs() -> @location(0) vec4f { return u.color; }` });
+        const bgl = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }] });
+        const ubo = dev.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        host.clearRegion = { mod, bgl, ubo, layout: dev.createPipelineLayout({ bindGroupLayouts: [bgl] }), pipes: new Map(),
+          bg: dev.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: ubo } }] }) };
+      }
+      const cr = host.clearRegion, fmt = t.format;
+      host.stats.regionClears++;
+      if (!isDepth && /int$/.test(fmt)) { host.warn('region clear of integer format ' + fmt); return; }
+      let pipe = cr.pipes.get(fmt);
+      if (!pipe) {
+        pipe = dev.createRenderPipeline({ layout: cr.layout, vertex: { module: cr.mod, entryPoint: 'vs' },
+          fragment: isDepth ? undefined : { module: cr.mod, entryPoint: 'fs', targets: [{ format: fmt }] },
+          depthStencil: isDepth ? { format: fmt, depthWriteEnabled: true, depthCompare: 'always' } : undefined });
+        cr.pipes.set(fmt, pipe);
+      }
+      dev.queue.writeBuffer(cr.ubo, 0, new Float32Array([r, g, b, a, depth, 0, 0, 0]));
+      const view = t.createView({ dimension: '2d', baseArrayLayer: 0, arrayLayerCount: 1, baseMipLevel: mip, mipLevelCount: 1 });
+      const desc = isDepth
+        ? { colorAttachments: [], depthStencilAttachment: { view, depthLoadOp: 'load', depthStoreOp: 'store' } }
+        : { colorAttachments: [{ view, loadOp: 'load', storeOp: 'store' }] };
+      if (isDepth && fmt.includes('stencil')) { desc.depthStencilAttachment.stencilLoadOp = 'load'; desc.depthStencilAttachment.stencilStoreOp = 'store'; }
+      const enc = dev.createCommandEncoder({ label: 'region clear' });
+      const pass = enc.beginRenderPass(desc);
+      pass.setScissorRect(x, y, w, h);
+      pass.setPipeline(pipe); pass.setBindGroup(0, cr.bg); pass.draw(3); pass.end();
+      dev.queue.submit([enc.finish()]);
     },
     texCopy(src, dst, mip, sx, sy, dx, dy, w, h) {
       const s = host.textures.get(src), d = host.textures.get(dst);

@@ -70,8 +70,9 @@ public final class WebHost {
     @JSBody(params = "id", script = "mcwebHost.bufDestroy(id);") public static native void bufDestroy(int id);
     @JSBody(params = {"u", "v", "min", "mag", "aniso", "maxLod"}, script = "return mcwebHost.samplerGet(u, v, min, mag, aniso, maxLod);")
     public static native String samplerGet(String u, String v, String min, String mag, int aniso, double maxLod);
-    @JSBody(params = {"id", "mip", "r", "g", "b", "a", "isDepth", "depth"}, script = "mcwebHost.texClear(id, mip, r, g, b, a, isDepth, depth);")
-    public static native void texClear(int id, int mip, double r, double g, double b, double a, boolean isDepth, double depth);
+    /** Clears a rectangle of one mip (w/h of -1: the whole mip). */
+    @JSBody(params = {"id", "mip", "r", "g", "b", "a", "isDepth", "depth", "x", "y", "w", "h"}, script = "mcwebHost.texClear(id, mip, r, g, b, a, isDepth, depth, x, y, w, h);")
+    public static native void texClear(int id, int mip, double r, double g, double b, double a, boolean isDepth, double depth, int x, int y, int w, int h);
     @JSBody(params = {"src", "dst", "mip", "sx", "sy", "dx", "dy", "w", "h"}, script = "mcwebHost.texCopy(src, dst, mip, sx, sy, dx, dy, w, h);")
     public static native void texCopy(int src, int dst, int mip, int sx, int sy, int dx, int dy, int w, int h);
     @JSBody(params = {"id", "mip", "layer", "x", "y", "w", "h", "bpr", "data"}, script = "mcwebHost.texUploadRegion(id, mip, layer, x, y, w, h, bpr, data);")
