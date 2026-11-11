@@ -14,13 +14,14 @@ import java.util.IdentityHashMap;
 public final class NativeHeap {
     private NativeHeap() {}
 
-    private static final ArrayList<byte[]> BLOCKS = new ArrayList<>();
+    // Block table: a plain array (vertex writes look a block up per attribute; ArrayList.get's index check and cast showed up
+    // in profiles), plus a one-entry cache of the last block used. Index 0 stays null so address 0 is null.
+    private static byte[][] blocks = new byte[64][];
+    private static int blockCount = 1;
+    private static int lastId = -1;
+    private static byte[] lastBlock;
     private static final ArrayList<Integer> FREE_IDS = new ArrayList<>();
     private static final IdentityHashMap<byte[], Integer> IDS = new IdentityHashMap<>();
-
-    static {
-        BLOCKS.add(null); // id 0 is reserved so address 0 is null
-    }
 
     private static int register(byte[] block) {
         Integer existing = IDS.get(block);
@@ -28,11 +29,13 @@ public final class NativeHeap {
         int id;
         if (!FREE_IDS.isEmpty()) {
             id = FREE_IDS.remove(FREE_IDS.size() - 1);
-            BLOCKS.set(id, block);
+            blocks[id] = block;
         } else {
-            id = BLOCKS.size();
-            BLOCKS.add(block);
+            if (blockCount == blocks.length) blocks = java.util.Arrays.copyOf(blocks, blocks.length * 2);
+            id = blockCount++;
+            blocks[id] = block;
         }
+        if (id == lastId) lastId = -1;
         IDS.put(block, id);
         return id;
     }
@@ -55,21 +58,42 @@ public final class NativeHeap {
     public static void free(long address) {
         if (address == 0) return;
         int id = (int) (address >>> 32);
-        byte[] block = BLOCKS.get(id);
+        byte[] block = id > 0 && id < blockCount ? blocks[id] : null;
         if (block == null) return;
         IDS.remove(block);
-        BLOCKS.set(id, null);
+        blocks[id] = null;
+        if (id == lastId) { lastId = -1; lastBlock = null; }
         FREE_IDS.add(id);
     }
 
-    private static byte[] block(long address) {
+    static byte[] block(long address) {
         int id = (int) (address >>> 32);
-        byte[] b = id > 0 && id < BLOCKS.size() ? BLOCKS.get(id) : null;
+        if (id == lastId) return lastBlock;
+        byte[] b = id > 0 && id < blockCount ? blocks[id] : null;
         if (b == null) throw new IllegalStateException("dangling native address 0x" + Long.toHexString(address));
+        lastId = id;
+        lastBlock = b;
         return b;
     }
 
-    private static int off(long address) { return (int) address; }
+    // Several values per block lookup (BufferBuilder's vertex helpers, see com_mojang_blaze3d_vertex_BufferBuilder).
+    static void putIntAt(byte[] b, int o, int v) {
+        b[o] = (byte) v; b[o + 1] = (byte) (v >> 8); b[o + 2] = (byte) (v >> 16); b[o + 3] = (byte) (v >> 24);
+    }
+
+    public static void putFloat3(long a, float x, float y, float z) {
+        byte[] b = block(a); int o = off(a);
+        putIntAt(b, o, Float.floatToRawIntBits(x));
+        putIntAt(b, o + 4, Float.floatToRawIntBits(y));
+        putIntAt(b, o + 8, Float.floatToRawIntBits(z));
+    }
+
+    public static void putBytes3(long a, byte x, byte y, byte z) {
+        byte[] b = block(a); int o = off(a);
+        b[o] = x; b[o + 1] = y; b[o + 2] = z;
+    }
+
+    static int off(long address) { return (int) address; }
 
     public static ByteBuffer buffer(long address, int size) {
         return ByteBuffer.wrap(block(address), off(address), size).slice().order(ByteOrder.LITTLE_ENDIAN);
