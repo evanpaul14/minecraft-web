@@ -11,6 +11,11 @@ import org.teavm.jso.typedarrays.Int8Array;
 /**
  * Heap buffer with a lazily created GPUBuffer mirror. Java holds the bytes; every CPU write extends a dirty range and
  * {@link #sync} uploads just that range before the buffer is used by a draw.
+ *
+ * <p>GPU-resident buffers ({@link #gpuOnly()}): large buffers the game can never map (no MAP_READ/MAP_WRITE usage), created
+ * without contents, keep no Java copy: the terrain uber buffers (3 x 128-160 MB) are written only by copies from the
+ * staging buffer and by heap-to-heap copies when they grow. Their Java copies were a quarter of the page's GC heap. Writes
+ * and copies into them go to the GPU directly (WebGpuCommandEncoder); reading one back on the CPU is not supported.
  */
 public final class WebGpuBuffer implements GpuBuffer {
     /** Buffers made by transient memory live for one frame; their GPU mirrors are released when the frame is presented. */
@@ -18,27 +23,36 @@ public final class WebGpuBuffer implements GpuBuffer {
 
     private final Supplier<String> label;
     private final int usage;
+    /** Null for GPU-resident buffers. */
     private final ByteBuffer data;
+    private final long size;
+    /** Buffers at least this large that cannot be mapped stay on the GPU only. */
+    private static final long GPU_ONLY_MIN = 1 << 20;
     private boolean closed;
     private int gpuId = -2;                 // -2 not created, -1 no GPU, >= 0 host handle
     private int dirtyLo, dirtyHi;           // [lo, hi) not yet uploaded; empty when lo >= hi
 
     public WebGpuBuffer(Supplier<String> label, int usage, long size) {
+        this(label, usage, size, size >= GPU_ONLY_MIN && (usage & (USAGE_MAP_READ | USAGE_MAP_WRITE)) == 0);
+    }
+
+    private WebGpuBuffer(Supplier<String> label, int usage, long size, boolean gpuOnly) {
         this.label = label;
         this.usage = usage;
-        this.data = ByteBuffer.allocate((int) size).order(ByteOrder.nativeOrder());
+        this.size = size;
+        this.data = gpuOnly ? null : ByteBuffer.allocate((int) size).order(ByteOrder.nativeOrder());
         dirtyLo = 0;
-        dirtyHi = (int) size;
+        dirtyHi = gpuOnly ? 0 : (int) size;
     }
 
     public WebGpuBuffer(Supplier<String> label, int usage, ByteBuffer src) {
-        this(label, usage, src.remaining());
+        this(label, usage, src.remaining(), false);
         data.put(src.duplicate());
         data.clear();
     }
 
     static WebGpuBuffer transientBuffer(Supplier<String> label, int usage, long size) {
-        WebGpuBuffer b = new WebGpuBuffer(label, usage, size);
+        WebGpuBuffer b = new WebGpuBuffer(label, usage, size, false);
         TRANSIENT.add(b);
         return b;
     }
@@ -49,11 +63,19 @@ public final class WebGpuBuffer implements GpuBuffer {
         TRANSIENT.clear();
     }
 
-    public ByteBuffer bytes() { return data; }
+    /** The Java copy of the contents; not available for GPU-resident buffers. */
+    public ByteBuffer bytes() {
+        if (data == null) throw new UnsupportedOperationException("GPU-resident buffer has no CPU copy: " + label.get());
+        return data;
+    }
+
+    /** True if the contents live only in the GPUBuffer (see the class comment). */
+    public boolean gpuOnly() { return data == null; }
     public String label() { return label.get(); }
 
     /** Records that [offset, offset + length) changed on the CPU side. */
     public void markDirty(long offset, long length) {
+        if (data == null) return;
         int lo = (int) offset, hi = (int) Math.min(data.capacity(), offset + length);
         if (dirtyLo >= dirtyHi) { dirtyLo = lo; dirtyHi = hi; }
         else { dirtyLo = Math.min(dirtyLo, lo); dirtyHi = Math.max(dirtyHi, hi); }
@@ -63,7 +85,8 @@ public final class WebGpuBuffer implements GpuBuffer {
     public int sync() {
         if (closed) return -1;
         if (gpuId == -2) {
-            gpuId = WebHost.bufCreate(data.capacity(), label.get());
+            gpuId = WebHost.bufCreate((int) size, label.get());
+            if (data == null) return gpuId; // a new GPUBuffer is zero-filled, as a fresh Java copy would be
             dirtyLo = 0;
             dirtyHi = data.capacity();
         }
@@ -81,10 +104,10 @@ public final class WebGpuBuffer implements GpuBuffer {
         if (gpuId >= 0) WebHost.bufDestroy(gpuId);
         gpuId = -2;
         dirtyLo = 0;
-        dirtyHi = data.capacity();
+        dirtyHi = data == null ? 0 : data.capacity();
     }
 
-    @Override public long size() { return data.capacity(); }
+    @Override public long size() { return size; }
     @Override public int usage() { return usage; }
     @Override public boolean isClosed() { return closed; }
     @Override public void close() {
@@ -93,7 +116,7 @@ public final class WebGpuBuffer implements GpuBuffer {
     }
 
     @Override public GpuBufferSlice.MappedView map(long offset, long length, boolean read, boolean write) {
-        ByteBuffer view = data.duplicate().order(ByteOrder.nativeOrder());
+        ByteBuffer view = bytes().duplicate().order(ByteOrder.nativeOrder());
         view.position((int) offset).limit((int) (offset + length));
         if (write) markDirty(offset, length);
         return new GpuBufferSlice.MappedView(new GpuBufferSlice(this, offset, length), view.slice().order(ByteOrder.nativeOrder()),

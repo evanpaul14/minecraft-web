@@ -54,7 +54,7 @@ public final class WebGpuSurface implements GpuSurfaceBackend {
         ReloadDiagnostics.frame();
         acquired = false;
         // The game loop never returns to the browser's event loop on its own: suspend this fiber so the page can paint,
-        // take screenshots and deliver input (setTimeout-backed).
+        // take screenshots and deliver input (setTimeout-backed). Other fibers (section meshing) run here too.
         try { Thread.sleep(1); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 

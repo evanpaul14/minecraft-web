@@ -73,6 +73,31 @@
       + '\n@vertex fn ' + fn + '(' + params + ') -> ' + ret + ' {\n  var o = ' + fn + '_orig(' + names.join(', ') + ');\n  o.' + pm[1] + '.y = -o.' + pm[1] + '.y;\n  return o;\n}\n';
   }
 
+  // Frame-time summary since the last call (and resets it): count, fps, percentiles and frames over 33/50/100 ms.
+  globalThis.mcwebFrameStats = (label = '') => {
+    const t = host.frameTimes; host.frameTimes = [];
+    if (!t.length) return '[frames] ' + label + ' none';
+    const s = [...t].sort((a, b) => a - b), sum = t.reduce((a, b) => a + b, 0);
+    const p = (q) => s[Math.min(s.length - 1, Math.floor(q * s.length))].toFixed(1);
+    const over = (ms) => t.filter((x) => x > ms).length;
+    return `[frames] ${label} n=${t.length} fps=${(1000 * t.length / sum).toFixed(1)} p50=${p(0.5)} p90=${p(0.9)} p99=${p(0.99)} max=${s.at(-1).toFixed(0)} ms; >33ms ${over(33)} >50ms ${over(50)} >100ms ${over(100)} (${(over(50) * 1000 / sum).toFixed(2)}/s >50ms)`;
+  };
+
+  // Live GPU buffers and textures by label (sizes; every WebGpuBuffer and every non-render-target texture also keeps a CPU
+  // copy of the same size on the Java heap).
+  globalThis.mcwebGpuMem = (top = 12) => {
+    const by = new Map(); let bufs = 0, texs = 0;
+    const add = (k, n) => by.set(k, (by.get(k) || 0) + n);
+    for (const b of host.buffers.values()) { bufs += b.size; add('buf ' + (b.label || '?').replace(/[0-9]+/g, '#'), b.size); }
+    for (const t of host.textures.values()) {
+      let n = 0; for (let m = 0; m < t.mipLevelCount; m++) n += Math.max(1, t.width >> m) * Math.max(1, t.height >> m) * t.depthOrArrayLayers * 4;
+      texs += n; add('tex ' + (t.label || '?').replace(/[0-9]+/g, '#') + ' ' + t.format, n);
+    }
+    const mb = (n) => (n / 1048576).toFixed(1);
+    return `[gpumem] buffers ${host.buffers.size} = ${mb(bufs)} MB, textures ${host.textures.size} = ${mb(texs)} MB; top: `
+      + [...by].sort((a, b) => b[1] - a[1]).slice(0, top).map(([k, v]) => `${k} ${mb(v)}`).join(' | ');
+  };
+
   const host = {
     canvas: null,
     width: 854, height: 480, x: 0, y: 0, dpr: 1,
@@ -114,8 +139,13 @@
     // texture is fetched in surfaceBlit, in the same task that draws into it.
     surfaceAcquire() { host.surfaceTex = host.gpuContext ? true : null; },
     stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0 },
+    frameTimes: [],
     surfacePresent() {
       if (++host.stats.frames % 120 === 1) console.log('[gpu] stats', JSON.stringify(host.stats));
+      // Frame-to-frame times for globalThis.mcwebFrameStats() (stutter measurements; tools/bench-fps.sh).
+      const now = performance.now();
+      if (host.lastPresent !== undefined) host.frameTimes.push(now - host.lastPresent);
+      host.lastPresent = now;
       // Nothing was blitted this frame: leave the last presented frame on screen; before the first blit, clear so the
       // canvas shows life.
       if (host.gpuContext && host.surfaceTex && !host.surfaceBlitted && host.stats.blits === 0) {

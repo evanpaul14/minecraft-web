@@ -1,5 +1,7 @@
 package web.shim;
 
+import org.teavm.jso.typedarrays.Int8Array;
+
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
@@ -142,6 +144,13 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
     }
 
     @Override public void writeToBuffer(GpuBufferSlice slice, ByteBuffer data) {
+        if (buf(slice.buffer()).gpuOnly()) {
+            byte[] tmp = new byte[data.remaining()];
+            data.duplicate().get(tmp);
+            int id = buf(slice.buffer()).sync();
+            if (id >= 0) WebHost.bufWrite(id, (int) slice.offset(), Int8Array.copyFromJavaArray(tmp));
+            return;
+        }
         ByteBuffer dst = buf(slice.buffer()).bytes().duplicate();
         dst.position((int) slice.offset());
         ByteBuffer src = data.duplicate();
@@ -151,6 +160,13 @@ final class WebGpuCommandEncoder implements CommandEncoderBackend {
     }
 
     @Override public void copyToBuffer(GpuBufferSlice src, GpuBufferSlice dst) {
+        if (buf(dst.buffer()).gpuOnly()) {
+            // Into a GPU-resident buffer: a GPU copy, queued after the source's pending upload (sync), so later CPU writes
+            // to the source (the staging buffer is reused every frame) are uploaded after it runs.
+            int s = buf(src.buffer()).sync(), d = buf(dst.buffer()).sync();
+            if (s >= 0 && d >= 0) WebHost.bufCopy(s, (int) src.offset(), d, (int) dst.offset(), (int) src.length());
+            return;
+        }
         ByteBuffer s = buf(src.buffer()).bytes().duplicate();
         s.position((int) src.offset()).limit((int) (src.offset() + src.length()));
         ByteBuffer d = buf(dst.buffer()).bytes().duplicate();
