@@ -1,8 +1,29 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>mcweb harness</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mcweb</title>
+<script>
+// Layout: by default the canvas fills the window and the account/world tools sit in an overlay behind a corner button.
+// ?layout=debug is the old test page (title, canvas at 60vh, tools and the log below it); tools/cdp-run.cjs uses it so
+// scripted click coordinates stay valid.
+document.documentElement.className = new URLSearchParams(location.search).get('layout') === 'debug' ? 'debug' : 'play';
+</script>
 <style>body{background:#111;color:#ddd;font:13px monospace;margin:1em}pre{white-space:pre-wrap}
 #stage{position:relative}
+#gear,#menu-x{display:none}
+html.debug #title{display:block}
+html.play #title,html.play #out{display:none}
+html.play,html.play body{margin:0;height:100%;overflow:hidden;background:#000}
+html.play #stage{position:fixed;inset:0}
+html.play #screen{height:100%!important}
+html.play #gear{display:flex;position:fixed;top:10px;right:10px;z-index:3;width:34px;height:34px;align-items:center;justify-content:center;
+  border:1px solid #fff3;border-radius:6px;background:#000a;color:#ddd;font-size:18px;cursor:pointer;transition:opacity .3s}
+html.play #gear.idle,html.play.locked #gear{opacity:0;pointer-events:none}
+html.play #menu{position:fixed;top:52px;right:10px;z-index:3;width:min(560px,calc(100vw - 20px));max-height:calc(100vh - 64px);
+  overflow:auto;box-sizing:border-box;padding:10px 14px;background:#111e;border:1px solid #fff3;border-radius:8px;
+  transition:opacity .2s,transform .2s}
+html.play #menu:not(.open){opacity:0;transform:translateY(-6px);pointer-events:none}
+html.play #menu-x{display:block;float:right;background:none;border:0;color:#aaa;font-size:18px;cursor:pointer}
 #loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
   background:#000;color:#ccc;font:14px monospace;pointer-events:none;transition:opacity .4s}
 #loading.done{opacity:0}
@@ -14,14 +35,17 @@
 #worlds{margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}#worlds .warn{color:#db6}#worlds .bad{color:#f77}
 #account{margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}#account .code{font-size:16px;color:#8c8;letter-spacing:2px}#account .bad{color:#f77}
 #shots{flex-basis:100%;display:flex;gap:6px;overflow-x:auto}#shots img{height:72px;border:1px solid #333}</style>
-<h3>mcweb headless boot</h3>
+<h3 id="title">mcweb headless boot</h3>
 <div id="stage">
 <canvas id="screen" style="width:100%;height:60vh;display:block;background:#000"></canvas>
 <div id="loading"><div class="spin"></div><div id="ld-step">Starting...</div><div class="bar"><div class="fill" id="ld-fill"></div></div>
 <div class="hint"><span id="ld-time">0</span> s elapsed &middot; startup usually takes about 2.5 minutes</div></div>
 </div>
+<button id="gear" title="Account, worlds and resource packs" aria-label="Settings">&#9881;</button>
+<div id="menu"><button id="menu-x" aria-label="Close">&times;</button>
 <div id="account"></div>
 <div id="worlds"></div>
+</div>
 <pre id="out"></pre>
 <script>Error.stackTraceLimit = 400;</script>
 <script src="http-relay.js"></script>
@@ -57,12 +81,33 @@ const loading = (() => {
     if (pct > best && line.includes(k)) { best = pct; step.textContent = label; fill.style.width = pct + '%'; } };
 })();
 const worldsUi = mcwebWorlds.mountUi(document.getElementById('worlds'));
-const log = (...a) => { const s = a.join(' '); loading(s); worldsUi(s); out.textContent += s + '\n'; };
+const debugLayout = document.documentElement.classList.contains('debug');
+// The on-page log (and window.mcLog) only in the debug layout: appending to a growing <pre> costs time every line.
+const log = (...a) => { const s = a.join(' '); loading(s); worldsUi(s); if (debugLayout) out.textContent += s + '\n'; };
 window.mcLog = [];
-mcwebHost.attach(document.getElementById('screen'));
+const screenEl = document.getElementById('screen');
+mcwebHost.attach(screenEl);
 for (const k of ['log', 'warn', 'error']) {
   const orig = console[k].bind(console);
-  console[k] = (...a) => { window.mcLog.push(k + ': ' + a.join(' ')); log(k + ':', ...a); orig(...a); };
+  console[k] = (...a) => { if (debugLayout) window.mcLog.push(k + ': ' + a.join(' ')); log(k + ':', ...a); orig(...a); };
+}
+// Settings overlay (play layout): the corner button shows while the mouse moves and fades after 2.5 s still or while the
+// mouse is captured; the panel closes on its x, on a click back into the game, or when the game captures the mouse.
+if (!debugLayout) {
+  const gear = document.getElementById('gear'), menu = document.getElementById('menu'), root = document.documentElement;
+  let idle;
+  const wake = () => { gear.classList.remove('idle'); clearTimeout(idle);
+    idle = setTimeout(() => { if (!menu.classList.contains('open')) gear.classList.add('idle'); }, 2500); };
+  const close = () => { if (menu.classList.contains('open')) { menu.classList.remove('open'); screenEl.focus(); wake(); } };
+  gear.onclick = () => { menu.classList.toggle('open'); wake(); };
+  document.getElementById('menu-x').onclick = close;
+  screenEl.addEventListener('mousedown', close);
+  window.addEventListener('mousemove', () => { if (!document.pointerLockElement) wake(); });
+  document.addEventListener('pointerlockchange', () => {
+    root.classList.toggle('locked', !!document.pointerLockElement);
+    if (document.pointerLockElement) close(); else wake();
+  });
+  wake();
 }
 window.addEventListener('error', e => log('window error:', e.message));
 window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e.reason && (e.reason.stack || e.reason)));

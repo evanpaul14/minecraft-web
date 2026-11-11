@@ -86,7 +86,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   if (process.env.PRE) await send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.PRE }); // e.g. PRE='globalThis.mcwebDiagnostics=1'
   if (process.env.VP) { const [w, h] = process.env.VP.split(',').map(Number); await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); } // VP=1280,720 pins the viewport (canvas is 60vh)
   if (process.env.PAUSE_EXC === 'boot') { excOn = true; await send('Debugger.setPauseOnExceptions', { state: 'all' }); } // PAUSE_EXC=boot: log exception stacks from the very start of boot
-  await send('Page.navigate', { url: 'http://localhost:8099/' + (process.env.PAGE || 'harness/index.html') }); // PAGE=harness/audio-test.html runs another page
+  // The game page runs in its debug layout (layout=debug: canvas at 60vh under a title, tools and log below), which every
+  // script's click coordinates assume; PAGE with its own layout= overrides it.
+  const page = process.env.PAGE || 'harness/index.html';
+  const pageUrl = /^harness\/index\.html/.test(page) && !/[?&]layout=/.test(page) ? page + (page.includes('?') ? '&' : '?') + 'layout=debug' : page;
+  await send('Page.navigate', { url: 'http://localhost:8099/' + pageUrl }); // PAGE=harness/audio-test.html runs another page
   const flush = () => fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   // WAIT_FOR="re1;re2;..." makes the waits event-driven: boot ends when the log shows BOOT_FOR (default the onboarding screen) instead of after
   // `secs`, and the wait after click i ends as soon as a console line matching re_i appears (CLICK_WAIT / secs stay the timeouts).
