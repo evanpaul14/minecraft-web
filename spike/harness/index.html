@@ -87,6 +87,16 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   // Screenshots are not needed by the game at boot (the page shows them from IndexedDB itself).
   try { mcwebPersist.preloaded = (await mcwebPersist.load('vfs:')).filter(e => !e.k.startsWith('vfs:/game/screenshots/')); log('persist: loaded', mcwebPersist.preloaded.length, 'saved files'); }
   catch (e) { log('persist: cannot open IndexedDB:', e && (e.message || e)); }
+  // First launch (no saved options.txt): start on the Fast graphics preset. Options.load does not run the preset's own
+  // setter, so the values GraphicsPreset.FAST.apply sets are written out too. Keys missing here keep the game's defaults.
+  if (!mcwebPersist.preloaded.some(e => e.k === 'vfs:/game/options.txt')) {
+    mcwebPersist.preloaded.push({ k: 'vfs:/game/options.txt', b: new Int8Array(new TextEncoder().encode([
+      'version:5023', 'graphicsPreset:"fast"', 'biomeBlendRadius:1', 'renderDistance:8', 'prioritizeChunkUpdates:0',
+      'simulationDistance:6', 'ao:false', 'renderClouds:"fast"', 'particles:1', 'mipmapLevels:2', 'entityShadows:false',
+      'entityDistanceScaling:0.75', 'menuBackgroundBlurriness:2', 'cloudRange:32', 'cutoutLeaves:false',
+      'improvedTransparency:false', 'weatherRadius:5', 'maxAnisotropyBit:1', 'textureFiltering:0', ''].join('\n')).buffer) });
+    log('options: first launch, Fast graphics preset');
+  }
   // The game reads its lang files synchronously during the first reload: fetch the saved language's file before it starts.
   { const opt = mcwebPersist.preloaded.find(e => e.k === 'vfs:/game/options.txt'), m = opt && /^lang:(\S+)$/m.exec(new TextDecoder().decode(opt.b));
     if (m && await mcwebAssets.preloadLang(m[1])) log('assets: language', m[1], 'preloaded'); }

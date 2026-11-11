@@ -140,6 +140,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         : ({ '.': 'Period', ':': 'Semicolon', ';': 'Semicolon', '/': 'Slash', '-': 'Minus', '_': 'Minus', ',': 'Comma', '[': 'BracketLeft',
           ']': 'BracketRight', '=': 'Equal', '@': 'Digit2', ' ': 'Space' })[v] || 'Key' + v.toUpperCase(), windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }); await sleep(80); } }
     else if (k === 'sleep') await sleep(+v * 1000);
+    else if (k === 'exc') { excOn = v === 'on'; await send('Debugger.setPauseOnExceptions', { state: excOn ? 'all' : 'none' }); } // exc=on|off: log exception stacks (EXC-PAUSE) from here on
     else if (k === 'hold') { // hold=w,30: key down for 30 s (walking); hold=w+Space,30 holds both (swims instead of sinking)
       const [keys, s] = v.split(','), evs = keys.split('+').map(key => key === 'Space'
         ? { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }
