@@ -62,6 +62,20 @@ public final class Persist {
         return false;
     }
 
+    @JSBody(script = "return !!globalThis.mcwebRegionCheck;") private static native boolean regionCheck();
+    @JSBody(params = {"b", "i"}, script = "return b[i];") private static native byte jsByte(Int8Array b, int i);
+
+    /** Diagnostics (?regioncheck): the Java copy of a file from JS must equal its bytes; logs the first difference. */
+    static void verifyCopy(String key, Int8Array js, byte[] copy) {
+        if (!regionCheck() || !key.startsWith("chan:")) return;
+        int n = js.getLength();
+        if (copy.length != n) { System.out.println("[copycheck] " + key + " length " + copy.length + " != " + n); return; }
+        int diffs = 0, first = -1;
+        for (int i = 0; i < n; i++) if (copy[i] != jsByte(js, i)) { if (first < 0) first = i; diffs++; }
+        System.out.println("[copycheck] " + key + " " + n + " bytes: " + (diffs == 0 ? "identical" : diffs + " differ, first at " + first
+            + " (java " + copy[first] + ", js " + jsByte(js, first) + ")"));
+    }
+
     /** Page boot: writes the preloaded files into the file system. */
     static void restore() {
         if (!enabled) return;

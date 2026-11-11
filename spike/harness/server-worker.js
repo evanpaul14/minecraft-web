@@ -38,9 +38,10 @@ self.onmessage = (e) => {
   const m = e.data;
   if (m.t === 'boot') boot(m); else deliver(m);
 };
-async function boot({ module, bundle, diagnostics }) {
+async function boot({ module, bundle, diagnostics, regionCheck }) {
   const t0 = performance.now();
   globalThis.mcwebDiagnostics = diagnostics;
+  globalThis.mcwebRegionCheck = regionCheck;
   console.log('resource bundle:', mcwebInstallBundle(bundle), 'files');
   const teavm = await TeaVM.wasmGC.load(module, {
     installImports(imp) { // JS WeakRef rejects null; java.lang.ref.WeakReference allows a null referent.

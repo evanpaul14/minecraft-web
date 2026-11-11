@@ -64,7 +64,7 @@ public final class ServerWorker {
                 Thread.sleep(20);
                 continue;
             }
-            if ("file".equals(m.getT())) { Persist.apply(m.getP(), m.getB().copyToJavaArray()); continue; }
+            if ("file".equals(m.getT())) { byte[] fb = m.getB().copyToJavaArray(); Persist.verifyCopy(m.getP(), m.getB(), fb); Persist.apply(m.getP(), fb); continue; }
             JsonObject ctl = JsonParser.parseString(m.getJ()).getAsJsonObject();
             String type = ctl.get("type").getAsString();
             if ("pause".equals(type)) {

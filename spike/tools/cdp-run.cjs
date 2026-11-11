@@ -18,8 +18,9 @@ process.on('uncaughtException', e => { console.error(e); process.exit(1); });
 // JSFLAGS="..." passes V8 flags (--js-flags), e.g. for JSPI builds: "--stack-size=4000 --experimental-wasm-growable-stacks".
 // HEADED=1 opens a real Chrome window instead of headless (for what headless refuses: fullscreen, pointer lock). CDP input
 // events count as user activation there.
+// Runs are muted (--mute-audio: WebAudio still runs, nothing reaches the speakers); AUDIO=1 unmutes, for audio tests.
 const proc = spawn(chrome, [...(process.env.HEADED ? ['--no-first-run', '--no-default-browser-check'] : ['--headless=new']), '--enable-unsafe-webgpu', '--autoplay-policy=no-user-gesture-required', '--use-angle=metal', '--remote-debugging-port=' + port,
-  '--user-data-dir=' + profileDir, '--window-size=1280,720', ...(process.env.JSFLAGS ? ['--js-flags=' + process.env.JSFLAGS] : []), 'about:blank'], { stdio: 'ignore' });
+  ...(process.env.AUDIO ? [] : ['--mute-audio']), '--user-data-dir=' + profileDir, '--window-size=1280,720', ...(process.env.JSFLAGS ? ['--js-flags=' + process.env.JSFLAGS] : []), 'about:blank'], { stdio: 'ignore' });
 const get = (u) => new Promise((res, rej) => http.get(u, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => res(JSON.parse(d))); }).on('error', rej));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {

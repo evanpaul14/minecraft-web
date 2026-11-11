@@ -31,9 +31,9 @@ COUT=build/teavm-patch-classlib-classes
 mkdir -p "$CREPO" "$COUT"
 # TObject also needs teavm-platform and the JSO jars.
 XCP=$(find "$G/org.teavm" \( -name 'teavm-platform-0.16.0.jar' -o -name 'teavm-jso-0.16.0.jar' -o -name 'teavm-jso-apis-0.16.0.jar' \) | tr '\n' ':')
-javac -nowarn --release 17 -cp "$OUT:$CJAR:$CP:$XCP" -d "$COUT" teavm-patch/src/org/teavm/classlib/java/util/stream/impl/TSortedStreamImpl.java teavm-patch/src/org/teavm/classlib/java/util/TTemplateCollections.java teavm-patch/src/org/teavm/classlib/java/util/zip/TZipFile.java teavm-patch/src/org/teavm/classlib/java/lang/TObject.java
+javac -nowarn --release 17 -cp "$OUT:$CJAR:$CP:$XCP" -d "$COUT" teavm-patch/src/org/teavm/classlib/java/util/stream/impl/TSortedStreamImpl.java teavm-patch/src/org/teavm/classlib/java/util/TTemplateCollections.java teavm-patch/src/org/teavm/classlib/java/util/zip/TZipFile.java teavm-patch/src/org/teavm/classlib/java/lang/TObject.java teavm-patch/src/org/teavm/classlib/java/nio/TByteBuffer.java teavm-patch/src/org/teavm/classlib/java/util/zip/TInflaterInputStream.java
 cp "$CJAR" "$CREPO/teavm-classlib-$VER.jar"
-(cd "$COUT" && jar uf "../teavm-repo/org/teavm/teavm-classlib/$VER/teavm-classlib-$VER.jar" org/teavm/classlib/java/util/stream/impl/TSortedStreamImpl*.class org/teavm/classlib/java/util/TTemplateCollections*.class org/teavm/classlib/java/util/zip/TZipFile*.class org/teavm/classlib/java/lang/TObject*.class)
+(cd "$COUT" && jar uf "../teavm-repo/org/teavm/teavm-classlib/$VER/teavm-classlib-$VER.jar" org/teavm/classlib/java/util/stream/impl/TSortedStreamImpl*.class org/teavm/classlib/java/util/TTemplateCollections*.class org/teavm/classlib/java/util/zip/TZipFile*.class org/teavm/classlib/java/lang/TObject*.class org/teavm/classlib/java/nio/TByteBuffer.class org/teavm/classlib/java/util/zip/TInflaterInputStream.class)
 # Version of the artifact itself only (the first <version> after <artifactId>teavm-classlib); dependencies stay on 0.16.0.
 awk -v v="$VER" '/<artifactId>teavm-classlib<\/artifactId>/ {f=1} f && /<version>/ {sub(/0\.16\.0/, v); f=0} {print}' "$CPOM" > "$CREPO/teavm-classlib-$VER.pom"
 echo "patched teavm-classlib written to build/teavm-repo ($VER)"

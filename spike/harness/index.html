@@ -97,6 +97,7 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   if (!wasmResp.ok && !wasmParam) { wasmName = 'mcweb-spike'; wasmResp = await fetch('../build/web/wasm-gc/' + wasmName + '.wasm'); }
   log('wasm:', wasmName);
   const module = await WebAssembly.compileStreaming(wasmResp, { builtins: ['js-string'] });
+  globalThis.mcwebRegionCheck = new URLSearchParams(location.search).has('regioncheck'); // persist.js region-file checks
   const worker = new Worker('server-worker.js');
   globalThis.mcwebNet = mcwebMakeNet(worker);
   worker.onmessage = (e) => {
@@ -105,7 +106,7 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
     else { if (m.t === 'ctl') console.log('[server-ctl] ' + m.j); mcwebNet.accept(m); } // status reaches ServerLink.pollWorkerFiles
   };
   worker.onerror = (e) => console.error('[server] worker failed:', e.message);
-  worker.postMessage({ t: 'boot', module, bundle: bundle.slice(0), diagnostics: !!globalThis.mcwebDiagnostics });
+  worker.postMessage({ t: 'boot', module, bundle: bundle.slice(0), diagnostics: !!globalThis.mcwebDiagnostics, regionCheck: globalThis.mcwebRegionCheck });
   const teavm = await TeaVM.wasmGC.load(module, {
     installImports(imp) { // JS WeakRef rejects null; java.lang.ref.WeakReference allows a null referent.
       const orig = imp.teavm.createWeakRef;
