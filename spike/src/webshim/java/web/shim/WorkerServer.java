@@ -30,7 +30,7 @@ import net.minecraft.world.level.storage.LevelStorageSource;
  * permissions and is exempt from keep-alive timeouts, which matters while the page is busy loading.
  */
 public final class WorkerServer extends MinecraftServer {
-    static final int VIEW_DISTANCE = 4, SIMULATION_DISTANCE = 4;
+    static final int VIEW_DISTANCE = 12, SIMULATION_DISTANCE = 12;
 
     private final LocalSampleLogger tickTimeLogger = new LocalSampleLogger(TpsDebugDimensions.values().length);
 

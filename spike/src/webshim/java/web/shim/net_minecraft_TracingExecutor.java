@@ -21,6 +21,9 @@ import org.teavm.jso.JSBody;
  * section copy and takes {@code copyLock} only around the buffer hand-off, never across a yield (the JVM runs it on worker
  * threads, so it is built for this). runTask polls the dispatcher's own queue (nearest section first), so the order is
  * vanilla's. {@code globalThis.mcwebMeshBudget} sets the slice in ms (0 = the old inline behaviour, for comparisons).
+ *
+ * <p>The fiber also runs the occlusion-graph rebuild (net_minecraft_client_renderer_SectionOcclusionGraph), ahead of queued
+ * sections, with yield checks from {@code Node.hasSourceDirection}. Fluids yield from {@code FluidRenderer.tesselate}.
  */
 public final class net_minecraft_TracingExecutor {
     private net_minecraft_TracingExecutor() {}
@@ -36,6 +39,8 @@ public final class net_minecraft_TracingExecutor {
     // Stats for the [mesh] line (every ~10 s while meshing).
     private static long statRuns, statBusyNanos, statYields, statLast;
     private static int statMaxQueue;
+    // Occlusion-graph rebuilds: count, wall time from start to end (incl. yields), longest.
+    private static long statOccl, statOcclNanos, statOcclMax;
 
     @JSBody(script = "var v = globalThis.mcwebMeshBudget; return v === undefined || v === null ? -1 : +v;")
     private static native double budgetSetting();
@@ -53,14 +58,44 @@ public final class net_minecraft_TracingExecutor {
         if (command != null && slice() > 0 && command.getClass().getName().startsWith(DISPATCHER)) {
             MESH.add(command);
             if (MESH.size() > statMaxQueue) statMaxQueue = MESH.size();
-            if (mesher == null) {
-                mesher = new Thread(net_minecraft_TracingExecutor::meshLoop, "web-mesher");
-                mesher.setDaemon(true);
-                mesher.start();
-            }
+            ensureMesher();
             return;
         }
         self.execute(command);
+    }
+
+    private static void ensureMesher() {
+        if (mesher == null) {
+            mesher = new Thread(net_minecraft_TracingExecutor::meshLoop, "web-mesher");
+            mesher.setDaemon(true);
+            mesher.start();
+        }
+    }
+
+    /** True when work runs on the mesher fiber (slice > 0), false in the inline mode. */
+    static boolean meshing() {
+        return slice() > 0;
+    }
+
+    /** Runs {@code command} on the mesher fiber before any queued section (an occlusion-graph rebuild). */
+    static void executeFirst(Runnable command) {
+        MESH.addFirst(command);
+        ensureMesher();
+    }
+
+    /** Wraps an occlusion-graph rebuild to record its wall time (incl. yields) for the [mesh] line. */
+    static Runnable timedOcclusion(Runnable task) {
+        return () -> {
+            long t0 = System.nanoTime();
+            try {
+                task.run();
+            } finally {
+                long d = System.nanoTime() - t0;
+                statOccl++;
+                statOcclNanos += d;
+                if (d > statOcclMax) statOcclMax = d;
+            }
+        };
     }
 
     private static double slice() {
@@ -95,9 +130,11 @@ public final class net_minecraft_TracingExecutor {
             long ms = System.currentTimeMillis();
             if (ms - statLast >= 10_000) {
                 System.out.println("[mesh] " + statRuns + " runs, " + statBusyNanos / 1_000_000 + " ms wall (incl. yields), "
-                    + statYields + " yields, queue " + MESH.size() + " (max " + statMaxQueue + ")");
+                    + statYields + " yields, queue " + MESH.size() + " (max " + statMaxQueue + "), occlusion rebuilds " + statOccl
+                    + " (" + statOcclNanos / 1_000_000 + " ms wall, max " + statOcclMax / 1_000_000 + " ms)");
                 statLast = ms;
                 statRuns = statBusyNanos = statYields = 0;
+                statOccl = statOcclNanos = statOcclMax = 0;
                 statMaxQueue = 0;
             }
         }

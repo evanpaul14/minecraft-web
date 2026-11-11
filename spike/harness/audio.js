@@ -19,7 +19,10 @@
   const sources = new Map();   // id -> Source
   let nextBuffer = 1, nextSource = 1;
   const listener = { pos: [0, 0, 0], fwd: [0, 0, -1], up: [0, 1, 0] };
-  const stats = { buffers: 0, bytes: 0, plays: 0, dropped: 0, streamDrains: 0, peak: 0, audibleMs: 0 };
+  const stats = { buffers: 0, bytes: 0, plays: 0, dropped: 0, streamDrains: 0, peak: 0, audibleMs: 0,
+    decoded: 0, decodeFailed: 0, decodeMs: 0, decodeMaxMs: 0 };
+  // Native decodes finished since the last takeDecoded(): flat [id, channels, rate, frames (-1 = failed), ms] records.
+  const decoded = [];
 
   function ensure() {
     if (ctx) return ctx;
@@ -251,6 +254,30 @@
 
     genBuffer() { const id = nextBuffer++; buffers.set(id, null); return id; },
     deleteBuffer(id) { buffers.delete(id); },
+    /**
+     * Decodes a whole compressed file (Ogg Vorbis) into buffer `id` with the browser's decoder, off the page's thread, instead of
+     * JOrbis on the client thread (see web.shim.WebSoundDecoder). `data`: Int8Array of the file. The result is collected by
+     * takeDecoded(). The AudioBuffer is at the context's sample rate.
+     */
+    decode(id, data) {
+      const c = ensure(), t0 = performance.now();
+      const bytes = new Uint8Array(data.buffer, data.byteOffset, data.length).slice().buffer;
+      c.decodeAudioData(bytes).then(b => {
+        const ms = Math.round(performance.now() - t0);
+        if (buffers.has(id)) buffers.set(id, b); // else deleted while decoding
+        stats.decoded++; stats.decodeMs += ms; if (ms > stats.decodeMaxMs) stats.decodeMaxMs = ms;
+        decoded.push(id, b.numberOfChannels, b.sampleRate, b.length, ms);
+      }, e => {
+        stats.decodeFailed++;
+        console.warn('[audio] native decode failed for buffer ' + id + ': ' + (e && e.message || e));
+        decoded.push(id, 0, 0, -1, 0);
+      });
+    },
+    /** Int32Array of the records decode() finished since the last call, or null. */
+    takeDecoded() {
+      if (!decoded.length) return null;
+      const r = Int32Array.from(decoded); decoded.length = 0; return r;
+    },
     bufferData(id, format, data, rate) {
       // data: Int8Array copy of the PCM bytes (little endian)
       const b = toAudioBuffer(format, data, rate);

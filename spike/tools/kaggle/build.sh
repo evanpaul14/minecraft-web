@@ -31,7 +31,8 @@ java -version 2>&1 | head -1 | tee -a "$OUT/steps.log"
 cd "$WORK/spike"
 # Mac paths in classpath.txt -> the unpacked copy.
 sed -i "s#/Users/evanpaul/Library/Application Support/minecraft#$WORK/mc#" classpath.txt
-echo "org.gradle.jvmargs=-Xmx26g -XX:+UseParallelGC" > gradle.properties
+# -Xss: the default-mode (JSPI, fast analysis) build overflowed the default 1 MB thread stack on Kaggle's x86-64 JVM (2026-11-11).
+echo "org.gradle.jvmargs=-Xmx26g -Xss512m -XX:+UseParallelGC" > gradle.properties
 export MCWEB_ASYNC_REPORT=$OUT/async-report-$VARIANT.txt
 
 # Memory every minute, top of the TeaVM thread's stack every 10 minutes (shows the phase if the session times out).
@@ -43,7 +44,7 @@ export MCWEB_ASYNC_REPORT=$OUT/async-report-$VARIANT.txt
 log "gradle generateWasmGC $* (variant $VARIANT)"
 START=$(date +%s)
 # 11.3 h cap so the session (12 h) still saves the logs if the build runs long.
-timeout 40700 gradle --no-daemon --console=plain generateWasmGC "$@" > "$OUT/gradle-$VARIANT.log" 2>&1
+timeout 40700 gradle --no-daemon --console=plain --stacktrace generateWasmGC "$@" > "$OUT/gradle-$VARIANT.log" 2>&1
 RC=$?
 log "gradle exit $RC after $(( ($(date +%s) - START) / 60 )) min"
 grep -E "\[mcweb\]|BUILD|error|Exception" "$OUT/gradle-$VARIANT.log" | head -40 | tee -a "$OUT/steps.log"
