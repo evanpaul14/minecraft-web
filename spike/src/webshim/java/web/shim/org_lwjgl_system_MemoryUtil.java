@@ -40,9 +40,18 @@ public final class org_lwjgl_system_MemoryUtil {
     // Buffer allocation
     public static ByteBuffer override_memAlloc(int size) { return NativeHeap.allocBuffer(size); }
     public static ByteBuffer override_memCalloc(int size) { return NativeHeap.allocBuffer(size); }
-    public static IntBuffer override_memAllocInt(int size) { return NativeHeap.allocBuffer(size * 4).asIntBuffer(); }
+    public static IntBuffer override_memAllocInt(int size) { return intView(NativeHeap.allocBuffer(size * 4)); }
     public static void override_memFree(ByteBuffer buf) { NativeHeap.freeBuffer(buf); }
-    public static void override_memFree(IntBuffer buf) { /* int views have no owning array to release */ }
+    public static void override_memFree(IntBuffer buf) { if (buf != null) NativeHeap.freeBuffer(INT_BACKING.remove(buf)); }
+
+    // Int views from memAllocInt/memIntBuffer remember the bytes they view, so memByteBuffer(IntBuffer) can return them (an
+    // IntBuffer over a ByteBuffer has no accessible array). UnihexProvider uploads every Unifont glyph that way.
+    private static final java.util.IdentityHashMap<IntBuffer, ByteBuffer> INT_BACKING = new java.util.IdentityHashMap<>();
+    private static IntBuffer intView(ByteBuffer bytes) {
+        IntBuffer ints = bytes.asIntBuffer();
+        INT_BACKING.put(ints, bytes);
+        return ints;
+    }
 
     public static ByteBuffer override_memRealloc(ByteBuffer buf, int size) {
         ByteBuffer out = NativeHeap.allocBuffer(size);
@@ -70,8 +79,13 @@ public final class org_lwjgl_system_MemoryUtil {
         return d.slice().order(java.nio.ByteOrder.LITTLE_ENDIAN);
     }
 
+    /** LWJGL semantics: a byte view of the same memory, from the int buffer's position to its limit. */
     public static ByteBuffer override_memByteBuffer(IntBuffer buf) {
-        throw new UnsupportedOperationException("memByteBuffer(IntBuffer): int views have no byte backing here");
+        ByteBuffer bytes = INT_BACKING.get(buf);
+        if (bytes == null) throw new UnsupportedOperationException("memByteBuffer(IntBuffer): not from memAllocInt");
+        ByteBuffer d = bytes.duplicate();
+        d.clear().position(buf.position() * 4).limit(buf.limit() * 4);
+        return d.slice().order(java.nio.ByteOrder.LITTLE_ENDIAN);
     }
 
     // Bulk operations

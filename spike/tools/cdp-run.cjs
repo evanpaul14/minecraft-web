@@ -134,7 +134,19 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const keyCodes = { Escape: 27, Enter: 13, Tab: 9, Space: 32, ' ': 32 }; // 'key= ' types a space (key=Space types nothing)
   for (let i = 1; i <= 12; i++) keyCodes['F' + i] = 111 + i; // key=F11
   let prevFrom = lines.length;
-  for (const step of (process.env.POST || '').split(';').filter(Boolean)) {
+  // REPL=file: after the POST steps, keep the session open and run steps appended to that file (one per line, same syntax;
+  // 'end' finishes the run). Lets a person or agent steer one live session instead of rebooting the game per attempt.
+  async function* steps() {
+    for (const s of (process.env.POST || '').split(';').filter(Boolean)) yield s;
+    if (!process.env.REPL) return;
+    let done = 0; fs.writeFileSync(process.env.REPL, ''); lines.push('REPL ready: ' + process.env.REPL); flush();
+    for (;;) {
+      const all = fs.readFileSync(process.env.REPL, 'utf8').split('\n'), complete = all.slice(0, -1); // only newline-terminated lines
+      while (done < complete.length) { const s = complete[done++].trim(); if (s === 'end') return; if (s) yield s; }
+      await sleep(300);
+    }
+  }
+  for await (const step of steps()) {
     const [k, v] = [step.slice(0, step.indexOf('=')), step.slice(step.indexOf('=') + 1)];
     const stepFrom = lines.length;
     lines.push('POST ' + step);
@@ -145,6 +157,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         : ({ '.': 'Period', ':': 'Semicolon', ';': 'Semicolon', '/': 'Slash', '-': 'Minus', '_': 'Minus', ',': 'Comma', '[': 'BracketLeft',
           ']': 'BracketRight', '=': 'Equal', '@': 'Digit2', ' ': 'Space' })[v] || 'Key' + v.toUpperCase(), windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }); await sleep(80); } }
     else if (k === 'sleep') await sleep(+v * 1000);
+    else if (k === 'type') { // type=text: one key press per character (letters, digits, space and the punctuation key= knows)
+      for (const ch of v) { const lower = ch.toLowerCase(), code = /[a-z]/.test(lower) ? 'Key' + lower.toUpperCase() : /[0-9]/.test(ch) ? 'Digit' + ch
+        : ({ '.': 'Period', ':': 'Semicolon', '/': 'Slash', '-': 'Minus', '_': 'Minus', ',': 'Comma', '[': 'BracketLeft', ']': 'BracketRight', '=': 'Equal', '@': 'Digit2', ' ': 'Space' })[ch] || 'Unidentified';
+        const vk = ch === ' ' ? 32 : ch.toUpperCase().charCodeAt(0);
+        for (const type of ['keyDown', 'keyUp']) { await send('Input.dispatchKeyEvent', { type, key: ch, text: type === 'keyDown' ? ch : undefined, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }); await sleep(60); } } }
+    else if (k === 'rclick' || k === 'move') { const [x, y] = v.split(',').map(Number); // rclick=x,y right click; move=x,y mouse move only
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(200);
+      if (k === 'rclick') { await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1 }); await sleep(100);
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', clickCount: 1 }); } }
     else if (k === 'exc') { excOn = v === 'on'; await send('Debugger.setPauseOnExceptions', { state: excOn ? 'all' : 'none' }); } // exc=on|off: log exception stacks (EXC-PAUSE) from here on
     else if (k === 'hold') { // hold=w,30: key down for 30 s (walking); hold=w+Space,30 holds both (swims instead of sinking)
       const [keys, s] = v.split(','), evs = keys.split('+').map(key => key === 'Space'
