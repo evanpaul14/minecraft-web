@@ -1,8 +1,8 @@
 package web.probe;
 
 /**
- * Fiber semantics and cost, for A/B between TeaVM's coroutine transformation and JSPI stacks (-Pjspi).
- * Build: gradle --no-daemon generateWasmGC -Pprobe=web.probe.JspiProbe [-Pjspi]; run: node harness/run-probe.cjs.
+ * Fiber semantics and cost, for A/B between TeaVM's coroutine transformation and JSPI stacks (the default; -Pcoroutines for the other).
+ * Build: gradle --no-daemon generateWasmGC -Pprobe=web.probe.JspiProbe [-Pcoroutines]; run: node harness/run-probe.cjs.
  * Prints "JSPIPROBE <name> <result>" lines and "JSPIPROBE done failures=<n>" at the end.
  */
 public final class JspiProbe {

@@ -267,8 +267,8 @@ public final class Fiber {
     }
 
     // ---- mcweb: JSPI mode ------------------------------------------------------------------------------------------
-    // Built with -Pjspi, the coroutine transformation is off (AsyncMethodFinder returns no async methods) and each fiber
-    // runs on its own wasm stack: Fiber.start enters the exported mcweb_fiberRun through WebAssembly.promising (import
+    // In JSPI mode (the default build; -Pcoroutines turns it off), there is no coroutine transformation (AsyncMethodFinder
+    // returns no async methods) and each fiber runs on its own wasm stack:Fiber.start enters the exported mcweb_fiberRun through WebAssembly.promising (import
     // mcwebJspi.spawn), and a blocking call parks that stack in mcwebJspi.wait, a WebAssembly.Suspending import whose
     // promise mcwebJspi.wake resolves when the AsyncCallback completes. Glue: harness/teavm-runtime.js jspiImports.
     // jspiMode() returns false here; the build plugin (web.build.RedirectTransformer) makes it return true.

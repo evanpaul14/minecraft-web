@@ -44,12 +44,12 @@ The fix adds `itf.cls.hasModifier(INTERFACE)` to the two acceptance checks. The 
   (and an empty `NEtriesMap.get` divided by zero). Now a dense element array for iteration plus an open-addressing index
   (power-of-two size, at most half full, `1 + position`, 0 = empty). Checked by the probe `web.probe.CollProbe`.
 
-## JSPI mode (`-Pjspi`, experimental; iteration 52)
+## JSPI mode (iteration 52; the default since iteration 53, `-Pcoroutines` for the old mode)
 Blocking calls suspend the real wasm stack through WebAssembly JSPI instead of TeaVM's coroutine transformation.
 - `AsyncMethodFinder.find` returns no async methods when the system property `mcweb.jspi` is set (by `build.gradle.kts`
-  for `-Pjspi`, which also drops `mcweb.clinitSync`): no method gets the save/restore code.
+  unless `-Pcoroutines`; it then also drops `mcweb.clinitSync`): no method gets the save/restore code.
 - `org.teavm.runtime.Fiber` (teavm-core, now also swapped into the project classpath): `jspiMode()` is `false` in the jar and
-  rewritten to `true` by `web.build.RedirectTransformer` under `-Pjspi`. `start` enters the exported `mcweb_fiberRun` on a
+  rewritten to `true` by `web.build.RedirectTransformer` in JSPI mode. `start` enters the exported `mcweb_fiberRun` on a
   new stack (import `mcwebJspi.spawn` -> `WebAssembly.promising`); `suspend` runs the `AsyncCall` and, unless it completed
   synchronously, parks in `mcwebJspi.wait` (a `WebAssembly.Suspending` import) until the callback calls `mcwebJspi.wake`.
   JS glue: `jspiImports` in `harness/teavm-runtime.js` (always present; coroutine builds never call it).

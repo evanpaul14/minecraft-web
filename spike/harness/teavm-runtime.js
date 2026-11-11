@@ -390,7 +390,7 @@
       }
     };
   }
-  // mcweb: fibers on JSPI stacks (builds with -Pjspi; see spike/teavm-patch/src/org/teavm/runtime/Fiber.java). Always
+  // mcweb: fibers on JSPI stacks (the default build; -Pcoroutines builds without; see spike/teavm-patch/src/org/teavm/runtime/Fiber.java). Always
   // provided: the patched Fiber imports these in every build, coroutine builds just never call them.
   function jspiImports(imports, context) {
     const hasJspi = typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function";

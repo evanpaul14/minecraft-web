@@ -77,10 +77,12 @@ dependencies {
 
 // Sync class initializers (TeaVM patch in teavm-patch/, guard in web.shim.ClinitGuard): read by the patched AsyncMethodFinder
 // and by the build plugin, both in this JVM. Remove the line to restore TeaVM's default (every initializer may suspend).
-// -Pjspi: blocking calls suspend the real wasm stack through JSPI instead of TeaVM's coroutine transformation (patched
-// AsyncMethodFinder + org.teavm.runtime.Fiber, see teavm-patch/README.md). Nothing is async then, so the sync-initializer
-// guards are off too. The patch classes read these properties once per JVM: build A/B variants with --no-daemon.
-if (findProperty("jspi") != null) {
+// JSPI (default since iteration 53): blocking calls suspend the real wasm stack through JSPI instead of TeaVM's coroutine
+// transformation (patched AsyncMethodFinder + org.teavm.runtime.Fiber, see teavm-patch/README.md). Nothing is async then,
+// so the sync-initializer guards are off too. -Pcoroutines builds the coroutine variant (browsers without JSPI).
+// The patch classes read these properties once per JVM: build A/B variants with --no-daemon.
+val jspi = findProperty("coroutines") == null
+if (jspi) {
     System.setProperty("mcweb.jspi", "1")
     System.clearProperty("mcweb.clinitSync")
 } else {
@@ -101,5 +103,32 @@ teavm.wasmGC {
     optimization = org.teavm.gradle.api.OptimizationLevel.valueOf((findProperty("teavmOpt") as String?) ?: "NONE")
 }
 
-// -Pjspi only reaches TeaVM through a system property; make it a task input so switching it rebuilds the module.
-tasks.named("generateWasmGC") { inputs.property("mcwebJspi", findProperty("jspi") != null) }
+// The mode only reaches TeaVM through a system property; make it a task input so switching it rebuilds the module.
+tasks.named("generateWasmGC") { inputs.property("mcwebJspi", jspi) }
+
+// binaryen post-pass after every module build (iteration 53: 31 s on a JSPI module, 148 -> 116 MB, see tools/wasm-opt.sh):
+// writes mcweb-opt.wasm, which the page loads when present (falls back to mcweb-spike.wasm). Skipped, and a stale
+// mcweb-opt.wasm removed, when wasm-opt is not installed, for probe builds, or with -PnoWasmOpt. Coroutine builds skip it
+// unless -PwasmOpt (8 min and ~4 GB there, iteration 51). Up to date while mcweb-opt.wasm is newer than the module.
+val wasmOpt = tasks.register("wasmOpt") {
+    val dir = layout.buildDirectory.dir("web/wasm-gc").get().asFile
+    onlyIf { findProperty("probe") == null }
+    doLast {
+        val out = File(dir, "mcweb-opt.wasm")
+        val src = File(dir, "mcweb-spike.wasm")
+        if (out.exists() && out.lastModified() > src.lastModified()) return@doLast
+        out.delete()
+        val tool = listOf("/opt/homebrew/bin/wasm-opt", "/usr/local/bin/wasm-opt", "/usr/bin/wasm-opt").firstOrNull { File(it).canExecute() }
+        val why = when {
+            findProperty("noWasmOpt") != null -> "-PnoWasmOpt"
+            tool == null -> "wasm-opt not installed"
+            !jspi && findProperty("wasmOpt") == null -> "coroutine build, pass -PwasmOpt"
+            else -> null
+        }
+        if (why != null) { logger.lifecycle("wasmOpt: skipped ($why)"); return@doLast }
+        val p = ProcessBuilder("sh", "tools/wasm-opt.sh", "mcweb-opt").directory(projectDir).inheritIO()
+        p.environment()["PATH"] = File(tool).parent + ":" + System.getenv("PATH")
+        if (p.start().waitFor() != 0) { out.delete(); throw GradleException("wasm-opt failed") }
+    }
+}
+tasks.named("generateWasmGC") { finalizedBy(wasmOpt) }

@@ -364,10 +364,10 @@ final class RedirectTransformer implements ClassHolderTransformer {
         first.addFirst(str);
     }
 
-    /** -Pjspi: the patched Fiber.jspiMode() returns true (see teavm-patch Fiber.java). */
+    /** JSPI mode (default; not with -Pcoroutines): the patched Fiber.jspiMode() returns true (see teavm-patch Fiber.java). */
     private static void enableJspi(ClassHolder cls, ClassHolderTransformerContext context) {
         MethodHolder mode = cls.getMethod(new org.teavm.model.MethodDescriptor("jspiMode", ValueType.BOOLEAN));
-        if (mode == null) throw new IllegalStateException("-Pjspi needs the patched org.teavm.runtime.Fiber (tools/build-teavm-patch.sh)");
+        if (mode == null) throw new IllegalStateException("JSPI mode needs the patched org.teavm.runtime.Fiber (tools/build-teavm-patch.sh)");
         org.teavm.model.emit.ProgramEmitter pe = org.teavm.model.emit.ProgramEmitter.create(mode, context.getHierarchy());
         pe.constant(1).returnValue();
     }

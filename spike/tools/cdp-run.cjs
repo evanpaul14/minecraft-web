@@ -139,6 +139,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         : ({ '.': 'Period', ':': 'Semicolon', ';': 'Semicolon', '/': 'Slash', '-': 'Minus', '_': 'Minus', ',': 'Comma', '[': 'BracketLeft',
           ']': 'BracketRight', '=': 'Equal', '@': 'Digit2', ' ': 'Space' })[v] || 'Key' + v.toUpperCase(), windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }); await sleep(80); } }
     else if (k === 'sleep') await sleep(+v * 1000);
+    else if (k === 'hold') { // hold=w,30: key down for 30 s (walking); hold=w+Space,30 holds both (swims instead of sinking)
+      const [keys, s] = v.split(','), evs = keys.split('+').map(key => key === 'Space'
+        ? { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }
+        : { key, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), nativeVirtualKeyCode: key.toUpperCase().charCodeAt(0) });
+      for (const ev of evs) await send('Input.dispatchKeyEvent', { type: 'keyDown', ...ev });
+      await sleep(+s * 1000);
+      for (const ev of evs) await send('Input.dispatchKeyEvent', { type: 'keyUp', ...ev }); }
     else if (k === 'click') { const [x, y] = v.split(',').map(Number);
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(300);
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }); await sleep(100);
