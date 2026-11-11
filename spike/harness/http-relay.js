@@ -4,7 +4,7 @@
 // cross-origin request (Realms, telemetry, ...) still fails at once, as before. Loaded by the page and the server worker.
 (() => {
   // Host suffixes; keep in sync with ALLOWED in tools/http-proxy.cjs.
-  const ALLOWED = ['minecraftservices.com', 'mojang.com', 'minecraft.net'];
+  const ALLOWED = ['minecraftservices.com', 'mojang.com', 'minecraft.net', 'login.microsoftonline.com', 'user.auth.xboxlive.com', 'xsts.auth.xboxlive.com'];
   const allowed = (h) => ALLOWED.some((s) => h === s || h.endsWith('.' + s));
   const stats = { relayed: 0, refused: 0 };
   const open = XMLHttpRequest.prototype.open;

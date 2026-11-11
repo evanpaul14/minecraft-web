@@ -12,6 +12,7 @@
 #loading .hint{color:#777;font-size:12px}
 @keyframes spin{to{transform:rotate(360deg)}}
 #worlds{margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}#worlds .warn{color:#db6}#worlds .bad{color:#f77}
+#account{margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}#account .code{font-size:16px;color:#8c8;letter-spacing:2px}#account .bad{color:#f77}
 #shots{flex-basis:100%;display:flex;gap:6px;overflow-x:auto}#shots img{height:72px;border:1px solid #333}</style>
 <h3>mcweb headless boot</h3>
 <div id="stage">
@@ -19,6 +20,7 @@
 <div id="loading"><div class="spin"></div><div id="ld-step">Starting...</div><div class="bar"><div class="fill" id="ld-fill"></div></div>
 <div class="hint"><span id="ld-time">0</span> s elapsed &middot; startup usually takes about 2.5 minutes</div></div>
 </div>
+<div id="account"></div>
 <div id="worlds"></div>
 <pre id="out"></pre>
 <script>Error.stackTraceLimit = 400;</script>
@@ -27,6 +29,7 @@
 <script src="web-host.js"></script>
 <script src="res-bundle.js"></script>
 <script src="persist.js"></script>
+<script src="ms-auth.js"></script>
 <script src="worlds.js"></script>
 <script src="audio.js"></script>
 <script src="assets.js"></script>
@@ -117,9 +120,14 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   window.teavm = teavm;
   try {
     // ?username=Name plays (offline) under that name and shows that account's public skin on your own player (SkinManager shim).
+    // Signed in with Microsoft (ms-auth.js, the account bar under the canvas): launch with that account's token, as the
+    // desktop launcher does. Otherwise offline, as before.
+    const account = await mcwebAuth.launchAccount(log).catch(e => { log('auth:', e && (e.message || e)); return null; });
+    mcwebAuth.mountUi(document.getElementById('account'), account).catch(e => log('auth ui:', e && (e.message || e)));
     const username = new URLSearchParams(location.search).get('username');
-    const args = ['--version','26.3','--accessToken','0','--gameDir','/game','--assetsDir','/game/assets'];
-    if (username && /^[A-Za-z0-9_]{3,16}$/.test(username)) args.push('--username', username);
+    const args = ['--version','26.3','--accessToken', account ? account.mc : '0','--gameDir','/game','--assetsDir','/game/assets'];
+    if (account) { args.push('--username', account.profile.name, '--uuid', account.profile.id); log('auth: signed in as', account.profile.name); }
+    else if (username && /^[A-Za-z0-9_]{3,16}$/.test(username)) args.push('--username', username);
     else if (username) log('ignoring ?username=' + username + ' (3-16 letters, digits or _)');
     await teavm.exports.main(args);
     log('main returned');

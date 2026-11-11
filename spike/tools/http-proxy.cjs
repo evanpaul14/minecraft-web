@@ -8,11 +8,12 @@
 const dns = require('dns');
 
 // Host suffixes the game may reach. Keep in sync with harness/http-relay.js.
-const ALLOWED = ['minecraftservices.com', 'mojang.com', 'minecraft.net'];
+// Microsoft sign-in (harness/ms-auth.js): login.microsoftonline.com and the two Xbox Live token services.
+const ALLOWED = ['minecraftservices.com', 'mojang.com', 'minecraft.net', 'login.microsoftonline.com', 'user.auth.xboxlive.com', 'xsts.auth.xboxlive.com'];
 const allowedHost = (h) => ALLOWED.some((s) => h === s || h.endsWith('.' + s));
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 // Request headers passed on (the browser adds its own Origin, Cookie, User-Agent etc., which Mojang does not need).
-const PASS = ['content-type', 'accept', 'authorization'];
+const PASS = ['content-type', 'accept', 'authorization', 'x-xbl-contract-version'];
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
