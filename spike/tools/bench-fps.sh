@@ -5,15 +5,15 @@
 # new chunks mesh at the edge). Prints fps per segment from the [diag] frame lines, the top of each profile and frame
 # hitches (tools/prof-hitches.cjs). PRE='globalThis.mcwebMeshBudget=0' meshes inline (before iteration 55); CHROME_LOG=file
 # with jsflags=--trace-gc records V8's GC trace. WALK=w+Space holds jump too (the player can get stuck on trees or terrain and
-# never reach new chunks). Usage: tools/bench-fps.sh <run-name> [wasm=mcweb-spike] [jsflags]
+# never reach new chunks). Usage: tools/bench-fps.sh <run-name> [wasm=page default: mcweb-full, else mcweb-opt] [jsflags]
 set -e
 cd "$(dirname "$0")/.."
-NAME=$1; WASM=${2:-mcweb-spike}
+NAME=$1; WASM=${2:-}
 rm -rf "build/bench-$NAME" && cp -R build/bench-template "build/bench-$NAME"
 # COLD_GPU=1: drop Chrome's GPU/Dawn shader caches from the copied profile (a first visit: every pipeline compiles from scratch).
 [ -n "${COLD_GPU:-}" ] && rm -rf "build/bench-$NAME/Default/DawnWebGPUCache" "build/bench-$NAME/Default/GPUCache" "build/bench-$NAME/GPUPersistentCache" \
   "build/bench-$NAME/GraphiteDawnCache" "build/bench-$NAME/Default/DawnGraphiteCache"
-CHROME_LOG="${CHROME_LOG:-}" JSFLAGS="$3" PROFILE="build/bench-$NAME" PAGE="harness/index.html?wasm=$WASM" VP=1280,720 BOOT_FOR=TitleScreen CLICK_WAIT=600 \
+CHROME_LOG="${CHROME_LOG:-}" JSFLAGS="$3" PROFILE="build/bench-$NAME" PAGE="harness/index.html${WASM:+?wasm=$WASM}" VP=1280,720 BOOT_FOR=TitleScreen CLICK_WAIT=600 \
   WAIT_FOR="SelectWorldScreen" CLICK="640,213" \
   PPROF="^log: M0$;^log: M1$;^log: M2$" \
   POST="sleep=3;click=640,120;sleep=1;key=Enter;wait=joined the game;sleep=10;key=F1;key=F1;eval=console.log(mcwebFrameStats('warmup'));eval=console.log('M0');sleep=45;eval=console.log(mcwebFrameStats('still'));eval=console.log('M1');shot=still;hold=${WALK:-w},60;eval=console.log(mcwebFrameStats('walk'));eval=console.log(mcwebGpuMem());eval=console.log('M2');shot=walk" \

@@ -157,7 +157,7 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
     wasmResp = await fetch('../build/web/wasm-gc/' + wasmName + '.wasm');
     if (wasmResp.ok) break;
   }
-  log('wasm:', wasmName);
+  log('wasm:', wasmName); console.log('wasm: ' + wasmName); // the bench scripts grep this line
   const module = await WebAssembly.compileStreaming(wasmResp, { builtins: ['js-string'] });
   globalThis.mcwebRegionCheck = new URLSearchParams(location.search).has('regioncheck'); // persist.js region-file checks
   const worker = new Worker('server-worker.js');
