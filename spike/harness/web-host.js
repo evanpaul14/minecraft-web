@@ -707,7 +707,25 @@
       });
       canvas.addEventListener('mouseenter', () => host.push({ t: 524 }));
       canvas.addEventListener('mouseleave', () => host.push({ t: 525 }));
-      window.addEventListener('beforeunload', () => host.push({ t: 256 }));
+      // Ctrl+W / Ctrl+Shift+W / Ctrl+F4 / Alt+F4 are reserved by the browser: the page never sees them and cannot cancel
+      // them, and Ctrl is the default sprint key, so Ctrl+W (sprint forward) would close the tab mid-game. Two defences:
+      // - Keyboard Lock (Chromium): while the canvas is fullscreen, every key goes to the page instead (onKey cancels them).
+      //   Esc is then delivered to the game too; holding Esc leaves fullscreen.
+      // - Otherwise, a page close while Ctrl or Alt is held asks "Leave site?" first. A plain reload or close is not
+      //   interrupted, so dev reloads and headless runs are unaffected.
+      const lockKeys = () => { if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(() => {}); };
+      lockKeys();
+      document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) lockKeys(); });
+      const GUARD = ['ControlLeft', 'ControlRight', 'AltLeft', 'AltRight'];
+      window.addEventListener('beforeunload', (ev) => {
+        if (GUARD.some(c => host.heldCodes.has(c))) {
+          ev.preventDefault(); ev.returnValue = '';
+          // The key-ups are swallowed by the dialog: forget the modifiers so sprint doesn't stick if the user stays.
+          host.held.clear(); host.heldCodes.clear(); host.mods = 0;
+          return;
+        }
+        host.push({ t: 256 });
+      });
 
       // Paste: the game reads the clipboard synchronously when it sees Ctrl/Cmd+V, but browsers only hand out clipboard text
       // in a 'paste' event (or an async, permission-gated read). So the shortcut is not cancelled, its key events are held
@@ -737,8 +755,9 @@
         // F11 (the game's default fullscreen key): act inside the trusted event, where the browser allows it.
         if (down && ev.code === 'F11' && !ev.repeat) host.setFullscreen(!document.fullscreenElement);
         if (pasting) return; // let the browser fire 'paste'
-        // Keep browser shortcuts (F5, Ctrl+W...) except when the game is plainly in control of the page.
-        if (document.pointerLockElement === canvas || host.textInput || !ev.ctrlKey && !ev.metaKey) ev.preventDefault();
+        // Keep browser shortcuts (F5, Ctrl+R...) except when the game is plainly in control of the page. In fullscreen the
+        // keyboard is locked (see beforeunload above), so Ctrl+W etc. arrive here and are cancelled.
+        if (document.pointerLockElement === canvas || document.fullscreenElement || host.textInput || !ev.ctrlKey && !ev.metaKey) ev.preventDefault();
       };
       canvas.addEventListener('keydown', onKey(true));
       canvas.addEventListener('keyup', onKey(false));
