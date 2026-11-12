@@ -130,6 +130,28 @@ public final class WorkerServer extends MinecraftServer {
     private int statsTicks;
     private long statsTickMillis;
 
+    /**
+     * Chunk delivery for the first player: chunks waiting to be sent, how many of those the chunk map can send now (FULL and
+     * lit: {@code ChunkMap.getChunkToSend}), and how many of the view-distance square around the player are sendable. The
+     * worker connection is a memory connection, so every sendable pending chunk goes out on the next tick (no batch limit):
+     * a gap between "view" and the square's size is generation/lighting, not sending.
+     */
+    private String chunkSendStats() {
+        var players = getPlayerList().getPlayers();
+        if (players.isEmpty()) return "";
+        ServerPlayer p = players.get(0);
+        var level = p.level();
+        var map = level.getChunkSource().chunkMap;
+        var pending = web.shim.access.net_minecraft_server_network_PlayerChunkSender.field_get_pendingChunks(p.connection.chunkSender);
+        int ready = 0;
+        for (long pos : pending) if (map.getChunkToSend(pos) != null) ready++;
+        int r = getPlayerList().getViewDistance(), cx = p.chunkPosition().x(), cz = p.chunkPosition().z(), view = 0;
+        for (int dx = -r; dx <= r; dx++)
+            for (int dz = -r; dz <= r; dz++)
+                if (map.getChunkToSend(net.minecraft.world.level.ChunkPos.pack(cx + dx, cz + dz)) != null) view++;
+        return ", send: pending " + pending.size() + " (ready " + ready + "), view " + view + "/" + (2 * r + 1) * (2 * r + 1) + " sendable (r=" + r + ")";
+    }
+
     /** Every 10 s: ticks per second, mean tick time, chunks loaded in the overworld (to compare world generation strategies). */
     private void reportTicks(long t0, long t1) {
         if (statsStart == 0) statsStart = t0;
@@ -138,7 +160,7 @@ public final class WorkerServer extends MinecraftServer {
         long span = t1 - statsStart;
         if (span < 10_000) return;
         System.out.println("[tps] " + String.format("%.1f", statsTicks * 1000.0 / span) + " tps, tick " + (statsTickMillis / statsTicks)
-            + " ms, loaded chunks " + overworld().getChunkSource().getLoadedChunksCount());
+            + " ms, loaded chunks " + overworld().getChunkSource().getLoadedChunksCount() + chunkSendStats());
         statsStart = t1;
         statsTicks = 0;
         statsTickMillis = 0;
