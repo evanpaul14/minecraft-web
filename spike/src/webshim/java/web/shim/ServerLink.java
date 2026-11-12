@@ -95,6 +95,25 @@ public final class ServerLink {
         WebNet.sendControl(msg.toString());
     }
 
+    private static int sentView = -1, sentSim = -1, sentDistGen = -1;
+
+    /**
+     * Sends the client's render / simulation distance sliders to the worker when they change (IntegratedServer reads them from
+     * options every tick; the worker has no client object). The values also go out with 'start', so this only reports changes.
+     */
+    static void syncDistances(Minecraft mc, boolean inWorkerWorld) {
+        if (!inWorkerWorld) return;
+        int view = mc.options.renderDistance().get(), sim = mc.options.simulationDistance().get();
+        if (view == sentView && sim == sentSim && sentDistGen == generation) return;
+        sentView = view; sentSim = sim; sentDistGen = generation;
+        JsonObject msg = new JsonObject();
+        msg.addProperty("type", "distance");
+        msg.addProperty("gen", generation);
+        msg.addProperty("view", view);
+        msg.addProperty("sim", sim);
+        WebNet.sendControl(msg.toString());
+    }
+
     /** An open that waits for the previous world's final save (see {@link #stopPending}); run by {@link #runDeferredOpen}. */
     private static Runnable deferredOpen;
     private static long deferredSince;
@@ -140,6 +159,8 @@ public final class ServerLink {
             start.addProperty("level", levelId);
             start.addProperty("name", mc.getUser().getName());
             start.addProperty("uuid", mc.getUser().getProfileId().toString());
+            start.addProperty("view", mc.options.renderDistance().get());
+            start.addProperty("sim", mc.options.simulationDistance().get());
             WebNet.sendControl(start.toString());
         } catch (Throwable t) {
             CrashReport report = CrashReport.forThrowable(t, "Starting worker server");

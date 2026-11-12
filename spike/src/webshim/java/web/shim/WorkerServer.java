@@ -30,18 +30,22 @@ import net.minecraft.world.level.storage.LevelStorageSource;
  * permissions and is exempt from keep-alive timeouts, which matters while the page is busy loading.
  */
 public final class WorkerServer extends MinecraftServer {
-    static final int VIEW_DISTANCE = 12, SIMULATION_DISTANCE = 12;
+    /** Used when the page sends no distances (as vanilla, at least 2: IntegratedServer.tickServer). */
+    static final int DEFAULT_VIEW_DISTANCE = 12, DEFAULT_SIMULATION_DISTANCE = 6;
 
     private final LocalSampleLogger tickTimeLogger = new LocalSampleLogger(TpsDebugDimensions.values().length);
 
     public WorkerServer(Thread thread, LevelStorageSource.LevelStorageAccess access, PackRepository packRepository, WorldStem worldStem,
-                        Services services, LevelLoadListener loadListener, GameProfile owner) {
+                        Services services, LevelLoadListener loadListener, GameProfile owner, int viewDistance, int simulationDistance) {
         super(thread, access, packRepository, worldStem, Optional.empty(), Proxy.NO_PROXY, DataFixers.getDataFixer(), services, loadListener,
             false, new NotificationManager());
         setSingleplayerProfile(owner);
         PlayerList players = new PlayerList(this, registries(), playerDataStorage, notificationManager()) {};
-        players.setViewDistance(VIEW_DISTANCE);
-        players.setSimulationDistance(SIMULATION_DISTANCE);
+        // The client's sliders, as IntegratedServer reads them from options (ServerLink sends them with 'start' and on change).
+        wantView = Math.max(2, viewDistance);
+        wantSim = Math.max(2, simulationDistance);
+        players.setViewDistance(wantView);
+        players.setSimulationDistance(wantSim);
         setPlayerList(players);
         // Background fibers (world generation) yield only while the server needs the CPU, so spare CPU goes to world generation.
         java.util.concurrent.WebBackgroundExecutor.setServerDue(this::needsCpu);
@@ -91,6 +95,25 @@ public final class WorkerServer extends MinecraftServer {
 
     void setClientPaused(boolean clientPaused) { this.clientPaused = clientPaused; }
 
+    /** The client's render / simulation distance sliders (ServerLink.syncDistances); applied on the server thread after a tick. */
+    private volatile int wantView, wantSim;
+
+    void setClientDistances(int view, int sim) { wantView = Math.max(2, view); wantSim = Math.max(2, sim); }
+
+    /** As the end of IntegratedServer.tickServer: follow the client's sliders. */
+    private void applyClientDistances() {
+        PlayerList players = getPlayerList();
+        int view = wantView, sim = wantSim;
+        if (view != players.getViewDistance()) {
+            System.out.println("[worker] Changing view distance to " + view + ", from " + players.getViewDistance());
+            players.setViewDistance(view);
+        }
+        if (sim != players.getSimulationDistance()) {
+            System.out.println("[worker] Changing simulation distance to " + sim + ", from " + players.getSimulationDistance());
+            players.setSimulationDistance(sim);
+        }
+    }
+
     @Override public boolean isPaused() { return paused; }
 
     /** As IntegratedServer.tickServer: pause while the client is paused or nobody is in the world, saving once on entering pause. */
@@ -120,6 +143,7 @@ public final class WorkerServer extends MinecraftServer {
         } finally {
             inTick = false;
         }
+        applyClientDistances();
         reportTicks(t0, System.currentTimeMillis());
         // A server that is behind runs ticks back to back without parking, and fibers are cooperative: yield once per tick
         // so world generation (WebBackgroundExecutor.worldgen) gets a slice between ticks.
@@ -149,7 +173,7 @@ public final class WorkerServer extends MinecraftServer {
         for (int dx = -r; dx <= r; dx++)
             for (int dz = -r; dz <= r; dz++)
                 if (map.getChunkToSend(net.minecraft.world.level.ChunkPos.pack(cx + dx, cz + dz)) != null) view++;
-        return ", send: pending " + pending.size() + " (ready " + ready + "), view " + view + "/" + (2 * r + 1) * (2 * r + 1) + " sendable (r=" + r + ")";
+        return ", send: pending " + pending.size() + " (ready " + ready + "), view " + view + "/" + (2 * r + 1) * (2 * r + 1) + " sendable (view " + r + ", sim " + getPlayerList().getSimulationDistance() + ")";
     }
 
     /** Every 10 s: ticks per second, mean tick time, chunks loaded in the overworld (to compare world generation strategies). */

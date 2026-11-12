@@ -69,6 +69,9 @@ public final class ServerWorker {
             String type = ctl.get("type").getAsString();
             if ("pause".equals(type)) {
                 if (server instanceof WorkerServer ws && ctl.get("gen").getAsInt() == serverGen) ws.setClientPaused(ctl.get("paused").getAsBoolean());
+            } else if ("distance".equals(type)) {
+                // The client's render / simulation distance sliders (ServerLink.syncDistances), as IntegratedServer follows them.
+                if (server instanceof WorkerServer ws && ctl.get("gen").getAsInt() == serverGen) ws.setClientDistances(ctl.get("view").getAsInt(), ctl.get("sim").getAsInt());
             } else if ("begin".equals(type)) {
                 // Files of this world follow: first its saved files from IndexedDB, then the page's (server-worker.js).
                 Persist.wipe(ctl.get("root").getAsString());
@@ -129,8 +132,10 @@ public final class ServerWorker {
         WorldStem worldStem = load.get();
         System.out.println("[worker] world data for '" + levelId + "' loaded in " + (System.currentTimeMillis() - t0) + " ms");
 
+        int view = ctl.has("view") ? ctl.get("view").getAsInt() : WorkerServer.DEFAULT_VIEW_DISTANCE;
+        int sim = ctl.has("sim") ? ctl.get("sim").getAsInt() : WorkerServer.DEFAULT_SIMULATION_DISTANCE;
         WorkerServer server = MinecraftServer.spin(thread -> new WorkerServer(thread, access, packRepository, worldStem, services,
-            LoggingLevelLoadListener.forSingleplayer(), owner));
+            LoggingLevelLoadListener.forSingleplayer(), owner, view, sim));
 
         // The page has already sent the handshake and hello; they wait in the JS queue until this connection ticks.
         WorkerConnection connection = new WorkerConnection(PacketFlow.SERVERBOUND, gen, true);

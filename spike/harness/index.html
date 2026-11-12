@@ -137,7 +137,7 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   if (!mcwebPersist.preloaded.some(e => e.k === 'vfs:/game/options.txt')) {
     mcwebPersist.preloaded.push({ k: 'vfs:/game/options.txt', b: new Int8Array(new TextEncoder().encode([
       'version:5023', 'graphicsPreset:"fast"', 'biomeBlendRadius:1', 'renderDistance:12', 'prioritizeChunkUpdates:0',
-      'simulationDistance:12', 'ao:false', 'renderClouds:"fast"', 'particles:1', 'mipmapLevels:2', 'entityShadows:false',
+      'simulationDistance:6', 'ao:false', 'renderClouds:"fast"', 'particles:1', 'mipmapLevels:2', 'entityShadows:false',
       'entityDistanceScaling:0.75', 'menuBackgroundBlurriness:2', 'cloudRange:32', 'cutoutLeaves:false',
       'improvedTransparency:false', 'weatherRadius:5', 'maxAnisotropyBit:1', 'textureFiltering:0', ''].join('\n')).buffer) });
     log('options: first launch, Fast graphics preset');

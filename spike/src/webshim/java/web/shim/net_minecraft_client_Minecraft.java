@@ -37,6 +37,7 @@ public final class net_minecraft_client_Minecraft {
         ServerLink.runDeferredOpen();
         boolean worker = ServerLink.inWorkerWorld(self);
         ServerLink.syncPause(self, worker);
+        ServerLink.syncDistances(self, worker);
         return worker;
     }
 
