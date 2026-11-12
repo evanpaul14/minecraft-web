@@ -11,6 +11,9 @@ USER_NAME=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('
 DS=mcweb-build-inputs
 STAGE=build/kaggle-stage
 UPLOAD_DATA=1
+# A marker unique to this upload: kernels must not start (or build) until the dataset version holding it is current.
+# Without it, a kernel pushed right after `datasets version` mounted the previous version (jfull3 built old sources, 2026-11-11).
+STAMP=stamp-$(git rev-parse --short HEAD)-$(date +%s).txt
 [ "${1:-}" = "--no-data" ] && { UPLOAD_DATA=0; shift; }
 VARIANTS=("$@")
 [ ${#VARIANTS[@]} -eq 0 ] && VARIANTS=("full=-PfullAnalysis" "aggr=-PfullAnalysis -PteavmOpt=AGGRESSIVE")
@@ -26,14 +29,34 @@ if [ $UPLOAD_DATA = 1 ]; then
   cat > "$STAGE/data/dataset-metadata.json" <<EOF
 {"title": "$DS", "id": "$USER_NAME/$DS", "licenses": [{"name": "other"}]}
 EOF
+  git log -1 --format='%H %s' > "$STAGE/data/$STAMP"
   ls -la "$STAGE/data"
   if kaggle datasets status "$USER_NAME/$DS" >/dev/null 2>&1; then
     kaggle datasets version -p "$STAGE/data" -m "update $(date +%F_%H%M)"
   else
     kaggle datasets create -p "$STAGE/data"   # private unless --public
   fi
-  echo "waiting for the dataset to be ready"
-  for _ in $(seq 1 60); do kaggle datasets status "$USER_NAME/$DS" 2>/dev/null | grep -qi ready && break; sleep 10; done
+  # The file listing is paged (max 200 per page): walk every page.
+  has_stamp() {
+    local tok="" out
+    for _ in $(seq 1 30); do
+      out=$(kaggle datasets files "$USER_NAME/$DS" --page-size 200 ${tok:+--page-token "$tok"} 2>/dev/null) || return 1
+      grep -q "$STAMP" <<<"$out" && return 0
+      tok=$(awk '/^Next Page Token = / {print $5}' <<<"$out")
+      [ -n "$tok" ] || return 1
+    done
+    return 1
+  }
+  echo "waiting for the dataset version with $STAMP"
+  ok=0
+  for _ in $(seq 1 120); do
+    if has_stamp \
+       && kaggle datasets status "$USER_NAME/$DS" 2>/dev/null | grep -qi ready; then ok=1; break; fi
+    sleep 15
+  done
+  [ $ok = 1 ] || { echo "dataset version with $STAMP not current after 30 min; not starting kernels"; exit 1; }
+else
+  STAMP=   # --no-data: build whatever the dataset holds
 fi
 
 for v in "${VARIANTS[@]}"; do
@@ -41,13 +64,13 @@ for v in "${VARIANTS[@]}"; do
   K="$STAGE/kernel-$name"; rm -rf "$K"; mkdir -p "$K"
   cp tools/kaggle/build.sh "$K/build.sh"
   # Script kernels upload only the code file, so the shell script travels inside the Python one.
-  python3 - "$K" "$name" "$args" <<'PY'
+  python3 - "$K" "$name" "$args" "$STAMP" <<'PY'
 import json, sys, pathlib
-k, name, args = sys.argv[1:]
+k, name, args, stamp = sys.argv[1:]
 sh = pathlib.Path(k, "build.sh").read_text()
 code = f'''import subprocess, pathlib
 pathlib.Path("/tmp/build.sh").write_text({sh!r})
-subprocess.run(["bash", "/tmp/build.sh", {name!r}] + {args.split()!r})
+subprocess.run(["bash", "/tmp/build.sh", {name!r}] + {args.split()!r}, env=dict(__import__("os").environ, MCWEB_STAMP={stamp!r}))
 print(open("/kaggle/working/steps.log").read())
 '''
 pathlib.Path(k, "run.py").write_text(code)

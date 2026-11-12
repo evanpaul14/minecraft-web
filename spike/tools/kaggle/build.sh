@@ -16,6 +16,12 @@ unpack() { # <archive name> <dest>
   if [ -n "$a" ] && [ -f "$a" ]; then tar -xzf "$a" -C "$2"; else
     local d; d=$(find_input "${1%.tar.gz}"); [ -n "$d" ] || { log "missing $1"; exit 1; }; cp -r "$d"/. "$2"/; fi
 }
+# The upload's marker (push.sh): refuse to build a stale dataset version.
+if [ -n "${MCWEB_STAMP:-}" ]; then
+  st=$(find_input "$MCWEB_STAMP")
+  [ -n "$st" ] || { log "dataset is not the version with $MCWEB_STAMP (found: $(find /kaggle/input -name 'stamp-*' | head -3)); stopping"; exit 1; }
+  log "sources: $(cat "$st")"
+fi
 log "unpacking inputs"
 mkdir -p "$WORK/mc" "$WORK/spike"
 unpack mc-libs.tar.gz "$WORK/mc"
