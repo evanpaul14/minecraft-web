@@ -13,7 +13,9 @@ const ALLOWED = ['minecraftservices.com', 'mojang.com', 'minecraft.net', 'login.
 const allowedHost = (h) => ALLOWED.some((s) => h === s || h.endsWith('.' + s));
 const isLoopback = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 // Request headers passed on (the browser adds its own Origin, Cookie, User-Agent etc., which Mojang does not need).
-const PASS = ['content-type', 'accept', 'authorization', 'x-xbl-contract-version'];
+// The game's token arrives as X-Mc-Authorization (harness/http-relay.js) and is sent on as Authorization. The request's own
+// Authorization header is the site's basic-auth login (Caddy passes it through) and must never reach Mojang.
+const PASS = ['content-type', 'accept', 'x-xbl-contract-version'];
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -52,6 +54,7 @@ function handle(req, res, hdr, log = console.log) {
   }
   const headers = {};
   for (const h of PASS) if (req.headers[h]) headers[h] = req.headers[h];
+  if (req.headers['x-mc-authorization']) headers.authorization = req.headers['x-mc-authorization'];
   headers['user-agent'] = 'mcweb-relay';
   const t0 = Date.now();
   (async () => {

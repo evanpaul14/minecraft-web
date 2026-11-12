@@ -93,7 +93,8 @@ globalThis.mcwebAuth = (() => {
     return { token: b.access_token, expires: Date.now() + (b.expires_in || 86400) * 1000 };
   }
   async function profile(mcToken) {
-    const r = await relay('https://api.minecraftservices.com/minecraft/profile', { headers: { authorization: 'Bearer ' + mcToken, accept: 'application/json' } });
+    const r = await relay('https://api.minecraftservices.com/minecraft/profile', { headers: { 'x-mc-authorization': 'Bearer ' + mcToken, // not Authorization: see http-relay.js
+      accept: 'application/json' } });
     const b = await read(r);
     if (r.status === 404) throw new AuthError('this account does not own Minecraft: Java Edition (no profile)');
     if (!r.ok) throw new AuthError('cannot read the Minecraft profile (' + r.status + ')');
