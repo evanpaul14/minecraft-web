@@ -510,7 +510,30 @@
       p.rp.setIndexBuffer(p.ibuf, p.ifmt);
       p.rp.drawIndexed(count, instances, first, baseVertex, firstInstance);
     },
-    passDraw(count, instances, first, firstInstance) { if (host.passReady()) host.pass.rp.draw(count, instances, first, firstInstance); },
+    passDraw(count, instances, first, firstInstance) {
+      if (!host.passReady()) return;
+      const p = host.pass;
+      if (p.pipe.d.fan) { // TRIANGLE_FAN (sky disc, sunrise): WebGPU has none, so draw it indexed as a triangle list
+        if (count < 3) return;
+        p.rp.setIndexBuffer(host.fanIndices(count), 'uint32');
+        p.rp.drawIndexed(3 * (count - 2), instances, 0, first, firstInstance);
+        return;
+      }
+      p.rp.draw(count, instances, first, firstInstance);
+    },
+    // Index buffer (0,1,2),(0,2,3),... for fans of up to n vertices; the pattern for n is a prefix of any longer one, so
+    // one buffer serves every fan and only grows.
+    fanIndices(n) {
+      if (!host.fanBuf || host.fanBufN < n) {
+        const cap = Math.max(64, 1 << Math.ceil(Math.log2(n))), idx = new Uint32Array(3 * (cap - 2));
+        for (let i = 1; i < cap - 1; i++) { idx[3 * i - 3] = 0; idx[3 * i - 2] = i; idx[3 * i - 1] = i + 1; }
+        if (host.fanBuf) host.fanBuf.destroy();
+        host.fanBuf = host.gpuDevice.createBuffer({ label: 'fan indices', size: idx.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+        host.gpuDevice.queue.writeBuffer(host.fanBuf, 0, idx);
+        host.fanBufN = cap;
+      }
+      return host.fanBuf;
+    },
 
     createWindow(w, h, title) {
       host.setTitle(title);

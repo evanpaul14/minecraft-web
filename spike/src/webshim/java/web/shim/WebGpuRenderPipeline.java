@@ -75,7 +75,10 @@ public final class WebGpuRenderPipeline implements BackendRenderPipeline {
         if (ds == null) j.append("null");
         else j.append("{\"test\":\"").append(compare(ds.depthTest().name())).append("\",\"write\":").append(ds.writeDepth())
             .append(",\"bias\":").append(Math.round(ds.depthBiasConstant())).append(",\"slope\":").append(ds.depthBiasScaleFactor()).append('}');
-        j.append(",\"cull\":").append(info.cull()).append(",\"topo\":\"").append(topology(info.primitiveTopology().name())).append("\",\"targets\":[");
+        j.append(",\"cull\":").append(info.cull()).append(",\"topo\":\"").append(topology(info.primitiveTopology().name())).append('"');
+        // WebGPU has no fans: the host draws them as indexed triangle lists (web-host.js passDraw).
+        if (info.primitiveTopology().name().endsWith("TRIANGLE_FAN")) j.append(",\"fan\":true");
+        j.append(",\"targets\":[");
         var ts = info.colorTargetStates();
         for (int i = 0; i < ts.size(); i++) {
             ColorTargetState t = ts.get(i);
@@ -143,7 +146,7 @@ public final class WebGpuRenderPipeline implements BackendRenderPipeline {
             case "DEBUG_LINE_STRIP" -> "line-strip";
             case "POINTS" -> "point-list";
             case "TRIANGLE_STRIP" -> "triangle-strip";
-            default -> "triangle-list"; // QUADS arrive as indexed triangles; fans are not expressible
+            default -> "triangle-list"; // QUADS arrive as indexed triangles; fans are re-indexed by the host ("fan")
         };
     }
 
