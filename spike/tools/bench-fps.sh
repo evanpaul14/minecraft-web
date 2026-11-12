@@ -10,6 +10,9 @@ set -e
 cd "$(dirname "$0")/.."
 NAME=$1; WASM=${2:-mcweb-spike}
 rm -rf "build/bench-$NAME" && cp -R build/bench-template "build/bench-$NAME"
+# COLD_GPU=1: drop Chrome's GPU/Dawn shader caches from the copied profile (a first visit: every pipeline compiles from scratch).
+[ -n "${COLD_GPU:-}" ] && rm -rf "build/bench-$NAME/Default/DawnWebGPUCache" "build/bench-$NAME/Default/GPUCache" "build/bench-$NAME/GPUPersistentCache" \
+  "build/bench-$NAME/GraphiteDawnCache" "build/bench-$NAME/Default/DawnGraphiteCache"
 CHROME_LOG="${CHROME_LOG:-}" JSFLAGS="$3" PROFILE="build/bench-$NAME" PAGE="harness/index.html?wasm=$WASM" VP=1280,720 BOOT_FOR=TitleScreen CLICK_WAIT=600 \
   WAIT_FOR="SelectWorldScreen" CLICK="640,213" \
   PPROF="^log: M0$;^log: M1$;^log: M2$" \

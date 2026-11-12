@@ -31,7 +31,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   let sampling = false, excOn = false, excCount = 0; let id = 0; const pending = new Map(), lines = [];
   const send = (method, params = {}, sessionId) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params })); });
   let workerSession = null;
+  let snapSink = null; // chunk consumer while a heapsnap step runs
   ws.onmessage = ev => { const m = JSON.parse(ev.data);
+    if (m.method === 'HeapProfiler.addHeapSnapshotChunk') { if (snapSink) snapSink(m.params.chunk); return; }
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result || (m.error && { error: m.error })); pending.delete(m.id); }
     else if (m.method === 'Target.attachedToTarget') { if (m.params.targetInfo.type === 'worker' && !workerSession) { workerSession = m.params.sessionId; lines.push('WORKER attached ' + m.params.targetInfo.url); }
       if (m.params.waitingForDebugger) ws.send(JSON.stringify({ id: ++id, method: 'Runtime.runIfWaitingForDebugger', sessionId: m.params.sessionId })); }
@@ -46,7 +48,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // WPROF="re0;re1;...": CPU-profile the server worker from the first log line matching re0 to the one matching re1, then re1..re2, and so on.
   // Each segment writes <prefix>-wprof<i>.txt (top functions by self and total time) and <prefix>-wprof<i>.cpuprofile (open in DevTools).
   const wprof = (process.env.WPROF || '').split(';').filter(Boolean);
-  if (wprof.length) await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  if (wprof.length || process.env.WORKER) await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   const summarize = (p, label) => {
     const byId = new Map(p.nodes.map(n => [n.id, n])), self = new Map(), total = new Map(), dt = new Map();
     const name = n => (n.callFrame.functionName || '(anon)').replace(/^\$/, '');
@@ -182,6 +184,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       if (r) fs.writeFileSync(`${prefix}-${v}.png`, Buffer.from(r.data, 'base64')); else lines.push('NOTE: screenshot timed out'); }
     else if (k === 'cdp') { const [method, json] = [v.split(' ')[0], v.slice(v.indexOf(' ') + 1)]; // cdp=Page.bringToFront or cdp=Domain.method {"json":"params"}
       lines.push('CDP: ' + JSON.stringify(await send(method, v.includes(' ') ? JSON.parse(json) : {}))); }
+    else if (k === 'heapsnap' || k === 'wheapsnap') { // heapsnap=name: page heap snapshot (after a full GC), summarised while it streams
+      // (tools/heap-summary.cjs) into <prefix>-<name>.heapsummary.txt; HEAPSNAP_FILE=1 also writes the raw .heapsnapshot (5+ GB for the game).
+      // wheapsnap=name: the same for the server worker (needs WORKER=1 or WPROF so the worker is attached).
+      const sid = k === 'wheapsnap' ? workerSession : undefined, t0 = Date.now();
+      if (k === 'wheapsnap' && !sid) { lines.push('HEAPSNAP: no worker attached'); flush(); continue; }
+      const sum = require('./heap-summary.cjs').summarizer(), fd = process.env.HEAPSNAP_FILE ? fs.openSync(`${prefix}-${v}.heapsnapshot`, 'w') : null; let bytes = 0;
+      snapSink = c => { bytes += c.length; sum.feed(c); if (fd !== null) fs.writeSync(fd, c); };
+      await send('HeapProfiler.enable', {}, sid); await send('HeapProfiler.collectGarbage', {}, sid);
+      const r = await send('HeapProfiler.takeHeapSnapshot', { reportProgress: false, captureNumericValue: false }, sid);
+      snapSink = null; if (fd !== null) fs.closeSync(fd);
+      fs.writeFileSync(`${prefix}-${v}.heapsummary.txt`, sum.report(+process.env.HEAPSNAP_TOP || 150));
+      lines.push(`HEAPSNAP ${v}: ${(bytes / 1e6).toFixed(0)} MB of JSON in ${((Date.now() - t0) / 1000).toFixed(0)} s -> ${prefix}-${v}.heapsummary.txt` + (r && r.error ? ' ERROR ' + JSON.stringify(r.error) : '')); }
     else if (k === 'eval') { const r = await Promise.race([send('Runtime.evaluate', { expression: v, awaitPromise: true, returnByValue: true }), sleep(20000).then(() => null)]);
       lines.push('EVAL: ' + (r ? JSON.stringify(r.result && (r.result.value ?? r.result.description)) : 'timed out')); }
     flush();

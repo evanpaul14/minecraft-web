@@ -138,7 +138,7 @@
     // whether or not anything was drawn, flashing black, after which the late blit hits an expired texture. So the
     // texture is fetched in surfaceBlit, in the same task that draws into it.
     surfaceAcquire() { host.surfaceTex = host.gpuContext ? true : null; },
-    stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0, regionClears: 0, bgHits: 0, bgMisses: 0 },
+    stats: { frames: 0, blits: 0, passes: 0, draws: 0, dropped: 0, regionClears: 0, bgHits: 0, bgMisses: 0, pipes: 0, pipeMs: 0, pipeMaxMs: 0 },
     // Ids for GPU objects (bind group cache keys, see passReady).
     oidMap: new WeakMap(), nextOid: 1,
     oid(o) { let i = host.oidMap.get(o); if (i === undefined) { i = host.nextOid++; host.oidMap.set(o, i); } return i; },
@@ -148,7 +148,9 @@
       if (++host.stats.frames % 120 === 1) console.log('[gpu] stats', JSON.stringify(host.stats));
       // Frame-to-frame times for globalThis.mcwebFrameStats() (stutter measurements; tools/bench-fps.sh).
       const now = performance.now();
-      if (host.lastPresent !== undefined) host.frameTimes.push(now - host.lastPresent);
+      if (host.lastPresent !== undefined) { host.frameTimes.push(now - host.lastPresent);
+        // globalThis.mcwebLongFrames = ms: log every frame longer than that with its time (to line up with [pipe] lines etc.).
+        if (globalThis.mcwebLongFrames && now - host.lastPresent > globalThis.mcwebLongFrames) console.log('[longframe] ' + (now - host.lastPresent).toFixed(0) + ' ms at ' + (now / 1000).toFixed(1) + ' s'); }
       host.lastPresent = now;
       // Nothing was blitted this frame: leave the last presented frame on screen; before the first blit, clear so the
       // canvas shows life.
@@ -392,7 +394,10 @@
         desc.depthStencil = { format: depthFmt, depthWriteEnabled: d.depth ? d.depth.write : false, depthCompare: d.depth ? d.depth.test : 'always' };
         if (d.depth) { desc.depthStencil.depthBias = d.depth.bias; desc.depthStencil.depthBiasSlopeScale = d.depth.slope; }
       }
+      const t0 = performance.now();
       try { inst = host.gpuDevice.createRenderPipeline(desc); } catch (e) { console.error('[gpu] pipeline', d.name, e.message); inst = null; }
+      const dt = performance.now() - t0; host.stats.pipes++; host.stats.pipeMs = Math.round(host.stats.pipeMs + dt); host.stats.pipeMaxMs = Math.max(host.stats.pipeMaxMs, Math.round(dt));
+      if (globalThis.mcwebPipeLog) console.log('[pipe] sync ' + dt.toFixed(1) + ' ms ' + d.name + ' ' + key + ' at ' + (performance.now() / 1000).toFixed(1) + ' s');
       p.inst.set(key, inst);
       return inst;
     },
