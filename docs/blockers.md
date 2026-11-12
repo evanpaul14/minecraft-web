@@ -747,4 +747,16 @@ Goal: two items from the open list: the 1-2 s GC freezes (iterations 55/56: ~1 G
   - The cap: vanilla `FramerateLimiter` spins on the page thread until the frame is due, so the mesher fiber and the browser got no time and their work made the next frame late. `net_minecraft_client_FramerateLimiter.override_limitDisplayFPS` sleeps until a fixed cadence point instead, and `teavmAsync.offer` (teavm-runtime.js) serves waits under 4 ms with MessageChannel turns, avoiding nested `setTimeout`'s 4 ms clamp (~3 ms off every frame that slept).
   - VSync: `WebGpuSurface.supportedPresentModes` offered one mode, so vanilla's VSync choice never reached the surface; it now offers FIFO and IMMEDIATE. In FIFO, present waits for the next `requestAnimationFrame` tick (`WebHost.rafCount`, a rAF counter started in `attach`), at most one frame per tick, without holding a late frame for an extra tick, and at most 100 ms (hidden tabs, multiplayer keep running).
   - Headless (60 Hz rAF), Fancy bench world: cap 60 50.1 -> 58-59 fps; VSync on 55-58 fps, off 67-94 fps. Not yet checked on a real display.
-- **Next:** a full-analysis Kaggle build with the DFU fix as the default/release module; an old-version world import (DFU lazy path); Unifont glyphs if the heap matters again; the remaining in-world 100-450 ms frames (not GC, not pipelines).
+- **Full analysis on current sources (`jfull4`, commit 86d6d72, 81 min on Kaggle; 101.0 MB after wasm-opt vs 116.3 MB):** two alternating `bench-fps.sh` runs each against the local fast-analysis `mcweb-opt` (Fancy, view 16 / sim 12, VSync on):
+
+| | jfull4 (k4a / k4b) | mcweb-opt (o4a / o4b) |
+|---|---|---|
+| boot to frame 300 | 29.1 / 28.7 s | 35.1 / 29.6 s |
+| view chunks sendable at the end (of 1,089) | 91 / 91 | 58 / 59 |
+| loaded chunks at the end | 1,203 / 1,203 | 1,053 / 1,086 |
+| server tick | 26 / 26 ms | 28 / 22 ms |
+| fps still / walking (VSync cap) | 56.0-56.2 / 57.0-57.3 | 57.3-58.4 / 55.8-57.1 |
+| main-thread idle still / walking | 13.9-11.8% / 14.9-13.4% | 13.7-14.1% / 12.1-16.0% |
+
+  World generation in the worker is ~55% faster with full analysis (the sendable count is ahead at every 10 s sample, both runs), i.e. the noise/density-function code benefits from devirtualisation; page frame time does not. Earlier jfull3 was built from the previous dataset version (sources before the sky/distance/pacing commits): `push.sh` now stamps each upload and waits for that version (build.sh refuses a dataset without the stamp).
+- **Next:** decide whether a full-analysis module becomes the release module (Kaggle, 81 min per build); an old-version world import (DFU lazy path); Unifont glyphs if the heap matters again; the remaining in-world 100-450 ms frames (not GC, not pipelines).
