@@ -168,8 +168,11 @@ pub fn rewrite(source: &str, vertex: bool, defines: &[(String, String)]) -> (Str
                         if let Some(nm) = next_sig(&t, ty) {
                             let name = t[nm].s.clone();
                             if kind == "buffer" {
+                                // One texel per byte: the game's only texel buffer (CloudRenderer's CloudFaces) is RED8I, and
+                                // storage buffers have no 8-bit element type, so fetch the word and sign-extend the byte.
+                                // WebGpuRenderPipeline warns if a texel buffer with another format ever shows up.
                                 out.push_str(&format!(
-                                    "layout(std430, binding = {binding}) readonly buffer {name}_Block {{ int {name}_data[]; }};\nivec4 {name}_fetch(int i) {{ return ivec4({name}_data[i], 0, 0, 1); }}\n"
+                                    "layout(std430, binding = {binding}) readonly buffer {name}_Block {{ int {name}_data[]; }};\nivec4 {name}_fetch(int i) {{ int w = {name}_data[i >> 2]; return ivec4((w << (24 - 8 * (i & 3))) >> 24, 0, 0, 1); }}\n"
                                 ));
                                 declared.push(Declared { name, kind: "buffer".into(), binding });
                                 binding += 1;

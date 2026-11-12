@@ -48,6 +48,9 @@ public final class WebGpuRenderPipeline implements BackendRenderPipeline {
         for (int i = 0; i < us.size(); i++) {
             var u = us.get(i);
             String kind = switch (u.type().name()) { case "UNIFORM_BUFFER" -> "ubo"; case "TEXEL_BUFFER" -> "texel"; default -> "tex"; };
+            // shaderxlat decodes texel buffers as one signed byte per texel (the only one in 26.3 is CloudFaces, R8_SINT).
+            if (kind.equals("texel") && (u.gpuFormat() == null || !u.gpuFormat().name().equals("R8_SINT")))
+                System.out.println("[gpu] " + info.name() + ": texel buffer " + u.name() + " is " + u.gpuFormat() + "; the shader reads it as R8_SINT");
             if (i > 0) j.append(',');
             j.append("{\"b\":").append(i).append(",\"name\":").append(q(u.name())).append(",\"kind\":\"").append(kind).append("\"}");
         }
