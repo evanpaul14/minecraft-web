@@ -144,6 +144,7 @@
     oid(o) { let i = host.oidMap.get(o); if (i === undefined) { i = host.nextOid++; host.oidMap.set(o, i); } return i; },
     bgCacheEpoch: 0, bgCacheSize: 0, BG_CACHE_MAX: 8192,
     frameTimes: [],
+    rafCount: 0, // requestAnimationFrame ticks (started in attach); VSync in WebGpuSurface.present waits for it to change
     surfacePresent() {
       if (++host.stats.frames % 120 === 1) console.log('[gpu] stats', JSON.stringify(host.stats));
       // Frame-to-frame times for globalThis.mcwebFrameStats() (stutter measurements; tools/bench-fps.sh).
@@ -641,6 +642,8 @@
     },
 
     attach(canvas) {
+      const raf = () => { host.rafCount++; requestAnimationFrame(raf); };
+      requestAnimationFrame(raf);
       host.headless = false;
       host.canvas = canvas;
       canvas.tabIndex = 0;

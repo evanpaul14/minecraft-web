@@ -378,15 +378,40 @@
     };
   }
   function asyncImports(imports) {
+    // mcweb: Thread.sleep / timed waits. A setTimeout scheduled from inside a timer callback (every fiber resumes in one) is
+    // clamped to >= 4 ms once nested, so the render loop's 1 ms yield per frame cost ~4 ms and the frame limiter overshot.
+    // Waits under 4 ms run on MessageChannel turns instead (not clamped; other tasks still run between turns).
+    // Short waits get negative ids (setTimeout ids are positive): the Java side keeps the id as an int to cancel it.
+    const short = [], shortById = new Map();
+    let chan = null, posted = false, nextShort = -1;
+    const pump = () => {
+      posted = false;
+      const now = Date.now();
+      for (let i = 0; i < short.length; ) {
+        const w = short[i];
+        if (w.cancelled) { short.splice(i, 1); shortById.delete(w.id); continue; }
+        if (now >= w.time) { short.splice(i, 1); shortById.delete(w.id); w.fn(); continue; }
+        i++;
+      }
+      if (short.length && !posted) { posted = true; chan.port2.postMessage(0); }
+    };
     imports.teavmAsync = {
       offer(instance, fn, time) {
-        const dt = Math.max(0, time - Date.now());
-        return setTimeout(() => {
-          fn(instance);
-        }, dt);
+        const dt = time - Date.now();
+        if (dt >= 4 || typeof MessageChannel !== "function") {
+          return setTimeout(() => {
+            fn(instance);
+          }, Math.max(0, dt));
+        }
+        if (!chan) { chan = new MessageChannel(); chan.port1.onmessage = pump; }
+        if (nextShort < -0x3fffffff) nextShort = -1;
+        const w = { id: nextShort--, time, fn: () => fn(instance), cancelled: false };
+        short.push(w); shortById.set(w.id, w);
+        if (!posted) { posted = true; chan.port2.postMessage(0); }
+        return w.id;
       },
       kill(id) {
-        clearTimeout(id);
+        if (id < 0) { const w = shortById.get(id); if (w) w.cancelled = true; } else clearTimeout(id);
       }
     };
   }

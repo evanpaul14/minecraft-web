@@ -50,7 +50,7 @@ public final class WebGpuDevice implements GpuDeviceBackend {
         return new Sampler(u, v, min, mag, anisotropy, maxLod);
     }
 
-    @Override public GpuSurfaceBackend createSurface(long window, BooleanSupplier vsync) { return new WebGpuSurface(vsync); }
+    @Override public GpuSurfaceBackend createSurface(long window, BooleanSupplier iconified) { return new WebGpuSurface(iconified); }
     @Override public CommandEncoderBackend createCommandEncoder() { return new WebGpuCommandEncoder(); }
     @Override public GpuTexture createTexture(String label, int usage, GpuFormat f, int w, int h, int depth, int mips) {
         return new WebGpuTexture(label, usage, f, w, h, depth, mips);

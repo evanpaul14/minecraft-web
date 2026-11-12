@@ -37,6 +37,10 @@ public final class WebHost {
     /** Bytes of a dropped or imported file (event i1); each id can be taken once. */
     @JSBody(params = "id", script = "return mcwebHost.takeFile(id);") public static native Int8Array takeFile(int id);
 
+    /** requestAnimationFrame ticks so far (web-host.js); VSync waits for it to change. */
+    @JSBody(script = "return mcwebHost.rafCount | 0;")
+    public static native int rafCount();
+
     @JSBody(params = {"w", "h", "mode"}, script = "mcwebHost.surfaceConfigure(w, h, mode);")
     public static native void surfaceConfigure(int w, int h, int mode);
     @JSBody(script = "mcwebHost.surfaceAcquire();") public static native void surfaceAcquire();

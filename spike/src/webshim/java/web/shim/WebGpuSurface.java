@@ -15,11 +15,14 @@ import java.util.function.BooleanSupplier;
  * textures and the command encoder.
  */
 public final class WebGpuSurface implements GpuSurfaceBackend {
-    private final BooleanSupplier vsync;
+    /** Window::isIconified (vanilla passes the minimised state here; VSync arrives as the configured present mode). */
+    private final BooleanSupplier iconified;
     private GpuSurface.Configuration config;
     private boolean acquired, closed, blitted;
+    /** rAF tick at which the last frame was released (VSync pacing in present). */
+    private int lastRaf = -1;
 
-    WebGpuSurface(BooleanSupplier vsync) { this.vsync = vsync; }
+    WebGpuSurface(BooleanSupplier iconified) { this.iconified = iconified; }
 
     @Override public void configure(GpuSurface.Configuration c) throws SurfaceException {
         if (closed) throw new SurfaceException("surface closed");
@@ -28,8 +31,13 @@ public final class WebGpuSurface implements GpuSurfaceBackend {
         WebHost.surfaceConfigure(c.width(), c.height(), c.presentMode().ordinal());
     }
 
-    /** WebGPU presents in sync with the display; FIFO is always available, the others are accepted as aliases. */
-    @Override public Collection<GpuSurface.PresentMode> supportedPresentModes() { return List.of(GpuSurface.PresentMode.FIFO); }
+    /**
+     * The canvas presents at the browser's refresh either way; what differs is whether the frame loop waits for it (see
+     * present). Vanilla configures FIFO with VSync on and prefers IMMEDIATE with it off (PresentMode.getSupportedVsyncMode).
+     */
+    @Override public Collection<GpuSurface.PresentMode> supportedPresentModes() {
+        return List.of(GpuSurface.PresentMode.FIFO, GpuSurface.PresentMode.IMMEDIATE);
+    }
 
     @Override public boolean isSuboptimal() { return false; }
     
@@ -54,8 +62,25 @@ public final class WebGpuSurface implements GpuSurfaceBackend {
         ReloadDiagnostics.frame();
         acquired = false;
         // The game loop never returns to the browser's event loop on its own: suspend this fiber so the page can paint,
-        // take screenshots and deliver input (setTimeout-backed). Other fibers (section meshing) run here too.
-        try { Thread.sleep(1); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        // take screenshots and deliver input. Other fibers (section meshing) run here too.
+        // VSync on: wait for the next requestAnimationFrame tick (the browser's display refresh), so frames follow the display
+        // as vanilla's FIFO swap does. At most 100 ms: browsers stop rAF in background tabs, and the client must keep
+        // ticking (multiplayer keep-alives). VSync off: a 1 ms yield.
+        try {
+            if (config.presentMode() == GpuSurface.PresentMode.FIFO) {
+                // At most one frame per display refresh, but a frame that ran past a refresh goes on at once instead of
+                // waiting for the next one (waiting made every 17-25 ms frame a 33 ms one: VSync gave ~47 fps, run fp4).
+                if (WebHost.rafCount() == lastRaf) {
+                    long deadline = System.currentTimeMillis() + 100;
+                    do { Thread.sleep(1); } while (WebHost.rafCount() == lastRaf && System.currentTimeMillis() < deadline);
+                } else {
+                    Thread.sleep(1);
+                }
+                lastRaf = WebHost.rafCount();
+            } else {
+                Thread.sleep(1);
+            }
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
     @Override public void close() { closed = true; acquired = false; }
