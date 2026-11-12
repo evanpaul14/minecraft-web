@@ -1,5 +1,5 @@
 // Headless-Chrome driver over CDP (no extension needed). Usage: node tools/cdp-run.cjs [seconds=60] [out-prefix=build/cdp]
-// Needs the dev server on :8099. Writes <prefix>.log (console + exceptions) and <prefix>.png (canvas screenshot).
+// Needs the dev server on :8099 (BASE=http://host:port/ for another). Writes <prefix>.log (console + exceptions) and <prefix>.png (canvas screenshot).
 const { spawn } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), http = require('http');
 const secs = +process.argv[2] || 60, prefix = process.argv[3] || 'build/cdp', port = 9333;
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -92,7 +92,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // script's click coordinates assume; PAGE with its own layout= overrides it.
   const page = process.env.PAGE || 'harness/index.html';
   const pageUrl = /^harness\/index\.html/.test(page) && !/[?&]layout=/.test(page) ? page + (page.includes('?') ? '&' : '?') + 'layout=debug' : page;
-  await send('Page.navigate', { url: 'http://localhost:8099/' + pageUrl }); // PAGE=harness/audio-test.html runs another page
+  await send('Page.navigate', { url: (process.env.BASE || 'http://localhost:8099/') + pageUrl }); // PAGE=harness/audio-test.html runs another page
   const flush = () => fs.writeFileSync(prefix + '.log', lines.join('\n') + '\n');
   // WAIT_FOR="re1;re2;..." makes the waits event-driven: boot ends when the log shows BOOT_FOR (default the onboarding screen) instead of after
   // `secs`, and the wait after click i ends as soon as a console line matching re_i appears (CLICK_WAIT / secs stay the timeouts).
