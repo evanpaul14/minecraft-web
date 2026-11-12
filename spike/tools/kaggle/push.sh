@@ -1,8 +1,8 @@
 #!/bin/bash
 # Packs the game jars and the spike sources into a PRIVATE Kaggle dataset and starts one private kernel per build variant.
 # Usage: tools/kaggle/push.sh [--no-data] [variant=gradle-args ...]
-#   default variants: full="-PfullAnalysis"  aggr="-PfullAnalysis -PteavmOpt=AGGRESSIVE"
-# Results: kaggle kernels output <user>/mcweb-build-<variant> -p build/kaggle/<variant>
+#   default variant: full="-PfullAnalysis" (AGGRESSIVE miscompiles Arrays.copyOf, iteration 58)
+# Results: tools/kaggle/fetch.sh <variant> downloads, wasm-opts and installs one as the page default (mcweb-full.wasm).
 # The dataset holds Mojang's game code: keep it private, never --public.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -16,7 +16,7 @@ UPLOAD_DATA=1
 STAMP=stamp-$(git rev-parse --short HEAD)-$(date +%s).txt
 [ "${1:-}" = "--no-data" ] && { UPLOAD_DATA=0; shift; }
 VARIANTS=("$@")
-[ ${#VARIANTS[@]} -eq 0 ] && VARIANTS=("full=-PfullAnalysis" "aggr=-PfullAnalysis -PteavmOpt=AGGRESSIVE")
+[ ${#VARIANTS[@]} -eq 0 ] && VARIANTS=("full=-PfullAnalysis")
 
 if [ $UPLOAD_DATA = 1 ]; then
   rm -rf "$STAGE/data" && mkdir -p "$STAGE/data"

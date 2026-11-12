@@ -107,7 +107,7 @@ teavm.wasmGC {
 tasks.named("generateWasmGC") { inputs.property("mcwebJspi", jspi) }
 
 // binaryen post-pass after every module build (iteration 53: 31 s on a JSPI module, 148 -> 116 MB, see tools/wasm-opt.sh):
-// writes mcweb-opt.wasm, which the page loads when present (falls back to mcweb-spike.wasm). Skipped, and a stale
+// writes mcweb-opt.wasm, which the page loads when there is no mcweb-full.wasm (falls back to mcweb-spike.wasm). Skipped, and a stale
 // mcweb-opt.wasm removed, when wasm-opt is not installed, for probe builds, or with -PnoWasmOpt. Coroutine builds skip it
 // unless -PwasmOpt (8 min and ~4 GB there, iteration 51). Up to date while mcweb-opt.wasm is newer than the module.
 val wasmOpt = tasks.register("wasmOpt") {
@@ -116,6 +116,11 @@ val wasmOpt = tasks.register("wasmOpt") {
     doLast {
         val out = File(dir, "mcweb-opt.wasm")
         val src = File(dir, "mcweb-spike.wasm")
+        // The page loads mcweb-full.wasm (full-analysis Kaggle build, tools/kaggle/fetch.sh) ahead of this build.
+        val full = File(dir, "mcweb-full.wasm")
+        if (full.exists() && full.lastModified() < src.lastModified())
+            logger.warn("wasmOpt: the page still loads the older mcweb-full.wasm by default; use ?wasm=mcweb-opt for this build, " +
+                "or run tools/kaggle/push.sh full=-PfullAnalysis and tools/kaggle/fetch.sh full")
         if (out.exists() && out.lastModified() > src.lastModified()) return@doLast
         out.delete()
         val tool = listOf("/opt/homebrew/bin/wasm-opt", "/usr/local/bin/wasm-opt", "/usr/bin/wasm-opt").firstOrNull { File(it).canExecute() }

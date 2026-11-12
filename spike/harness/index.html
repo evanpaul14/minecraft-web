@@ -146,13 +146,17 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   { const opt = mcwebPersist.preloaded.find(e => e.k === 'vfs:/game/options.txt'), m = opt && /^lang:(\S+)$/m.exec(new TextDecoder().decode(opt.b));
     if (m && await mcwebAssets.preloadLang(m[1])) log('assets: language', m[1], 'preloaded'); }
   // Compile once; the server worker (singleplayer server, see server-worker.js) instantiates the same module.
-  // Default: mcweb-opt.wasm (the build's wasm-opt output, see build.gradle.kts wasmOpt) when present, else mcweb-spike.wasm.
-  // ?wasm=name loads build/web/wasm-gc/<name>.wasm instead for A/B runs.
+  // Default: the first present of mcweb-full.wasm (a full-analysis Kaggle build after wasm-opt, installed by
+  // tools/kaggle/fetch.sh), mcweb-opt.wasm (the local build's wasm-opt output, see build.gradle.kts wasmOpt), mcweb-spike.wasm.
+  // ?wasm=name loads build/web/wasm-gc/<name>.wasm instead for A/B runs (?wasm=mcweb-opt for the local build).
   if (typeof WebAssembly.Suspending !== 'function') log('WARNING: this browser lacks WebAssembly JSPI; the default build needs it (build with -Pcoroutines for one that does not)');
   const wasmParam = new URLSearchParams(location.search).get('wasm');
-  let wasmName = (wasmParam || 'mcweb-opt').replace(/[^\w.-]/g, '');
-  let wasmResp = await fetch('../build/web/wasm-gc/' + wasmName + '.wasm');
-  if (!wasmResp.ok && !wasmParam) { wasmName = 'mcweb-spike'; wasmResp = await fetch('../build/web/wasm-gc/' + wasmName + '.wasm'); }
+  let wasmName, wasmResp;
+  for (const n of wasmParam ? [wasmParam] : ['mcweb-full', 'mcweb-opt', 'mcweb-spike']) {
+    wasmName = n.replace(/[^\w.-]/g, '');
+    wasmResp = await fetch('../build/web/wasm-gc/' + wasmName + '.wasm');
+    if (wasmResp.ok) break;
+  }
   log('wasm:', wasmName);
   const module = await WebAssembly.compileStreaming(wasmResp, { builtins: ['js-string'] });
   globalThis.mcwebRegionCheck = new URLSearchParams(location.search).has('regioncheck'); // persist.js region-file checks
