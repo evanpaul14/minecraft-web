@@ -132,15 +132,33 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   // Screenshots are not needed by the game at boot (the page shows them from IndexedDB itself).
   try { mcwebPersist.preloaded = (await mcwebPersist.load('vfs:')).filter(e => !e.k.startsWith('vfs:/game/screenshots/')); log('persist: loaded', mcwebPersist.preloaded.length, 'saved files'); }
   catch (e) { log('persist: cannot open IndexedDB:', e && (e.message || e)); }
+  // Weak devices (4 cores or fewer, or 4 GB of memory or less; Chromebooks): world generation runs on one worker core and
+  // meshing shares the page thread, so chunk work grows with the square of the distance. ?lowend=1 / ?lowend=0 overrides.
+  { const q = new URLSearchParams(location.search).get('lowend'), cores = navigator.hardwareConcurrency || 8, mem = navigator.deviceMemory || 8;
+    globalThis.mcwebLowEnd = q !== null ? q !== '0' : cores <= 4 || mem <= 4;
+    log('device:', cores, 'cores,', navigator.deviceMemory ? mem + ' GB' : 'memory unknown', globalThis.mcwebLowEnd ? '(low-end defaults)' : ''); }
   // First launch (no saved options.txt): start on the Fast graphics preset. Options.load does not run the preset's own
   // setter, so the values GraphicsPreset.FAST.apply sets are written out too. Keys missing here keep the game's defaults.
+  // Loading graphicsPreset "fast" applies the preset again (GraphicsPreset.apply: render distance 8, simulation 6), so the
+  // distances written here only hold under "custom". Low-end devices get the Fast values under "custom" with render distance 6
+  // and simulation distance 5 (vanilla's minimum): ~half the chunks of 8 to generate and mesh, and no biome blending.
   if (!mcwebPersist.preloaded.some(e => e.k === 'vfs:/game/options.txt')) {
+    const low = globalThis.mcwebLowEnd;
     mcwebPersist.preloaded.push({ k: 'vfs:/game/options.txt', b: new Int8Array(new TextEncoder().encode([
-      'version:5023', 'graphicsPreset:"fast"', 'biomeBlendRadius:1', 'renderDistance:12', 'prioritizeChunkUpdates:0',
-      'simulationDistance:6', 'ao:false', 'renderClouds:"fast"', 'particles:1', 'mipmapLevels:2', 'entityShadows:false',
+      'version:5023', 'graphicsPreset:' + (low ? '"custom"' : '"fast"'), 'biomeBlendRadius:' + (low ? 0 : 1), 'renderDistance:' + (low ? 6 : 8), 'prioritizeChunkUpdates:0',
+      'simulationDistance:' + (low ? 5 : 6), 'ao:false', 'renderClouds:"fast"', 'particles:1', 'mipmapLevels:2', 'entityShadows:false',
       'entityDistanceScaling:0.75', 'menuBackgroundBlurriness:2', 'cloudRange:32', 'cutoutLeaves:false',
       'improvedTransparency:false', 'weatherRadius:5', 'maxAnisotropyBit:1', 'textureFiltering:0', ''].join('\n')).buffer) });
-    log('options: first launch, Fast graphics preset');
+    log('options: first launch, Fast graphics preset' + (low ? ', low-end distances (render 6, simulation 5)' : ''));
+  }
+  // Tests: globalThis.mcwebOptionsPatch = { key: 'value', ... } (set by a PRE script) overrides those options.txt lines at boot.
+  if (globalThis.mcwebOptionsPatch) {
+    const i = mcwebPersist.preloaded.findIndex(e => e.k === 'vfs:/game/options.txt'), patch = globalThis.mcwebOptionsPatch;
+    let lines = i < 0 ? [] : new TextDecoder().decode(mcwebPersist.preloaded[i].b).split('\n').filter(l => l && !(l.split(':')[0] in patch));
+    lines = lines.concat(Object.entries(patch).map(([k, v]) => k + ':' + v), '');
+    const e = { k: 'vfs:/game/options.txt', b: new Int8Array(new TextEncoder().encode(lines.join('\n')).buffer) };
+    if (i < 0) mcwebPersist.preloaded.push(e); else mcwebPersist.preloaded[i] = e;
+    log('options: patched', Object.keys(patch).join(', ')); console.log('options: patched ' + Object.keys(patch).length + ' keys');
   }
   // The game reads its lang files synchronously during the first reload: fetch the saved language's file before it starts.
   { const opt = mcwebPersist.preloaded.find(e => e.k === 'vfs:/game/options.txt'), m = opt && /^lang:(\S+)$/m.exec(new TextDecoder().decode(opt.b));

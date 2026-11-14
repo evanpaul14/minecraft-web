@@ -31,11 +31,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   let sampling = false, excOn = false, excCount = 0; let id = 0; const pending = new Map(), lines = [];
   const send = (method, params = {}, sessionId) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify(sessionId ? { id, method, params, sessionId } : { id, method, params })); });
   let workerSession = null;
+  // THROTTLE=n: CPU throttling (Emulation.setCPUThrottlingRate) on the page and the server worker, n times slower: a rough
+  // stand-in for weak devices (THROTTLE=4 for a 4-core Chromebook on an M-series Mac). Add ?lowend=1 to the page for its defaults.
+  const throttle = +process.env.THROTTLE || 0;
   let snapSink = null; // chunk consumer while a heapsnap step runs
   ws.onmessage = ev => { const m = JSON.parse(ev.data);
     if (m.method === 'HeapProfiler.addHeapSnapshotChunk') { if (snapSink) snapSink(m.params.chunk); return; }
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result || (m.error && { error: m.error })); pending.delete(m.id); }
-    else if (m.method === 'Target.attachedToTarget') { if (m.params.targetInfo.type === 'worker' && !workerSession) { workerSession = m.params.sessionId; lines.push('WORKER attached ' + m.params.targetInfo.url); }
+    else if (m.method === 'Target.attachedToTarget') { if (m.params.targetInfo.type === 'worker' && !workerSession) { workerSession = m.params.sessionId; lines.push('WORKER attached ' + m.params.targetInfo.url);
+        if (throttle) send('Emulation.setCPUThrottlingRate', { rate: throttle }, workerSession).then(r => lines.push('WORKER throttle x' + throttle + (r && r.error ? ' failed: ' + r.error.message : ''))); }
       if (m.params.waitingForDebugger) ws.send(JSON.stringify({ id: ++id, method: 'Runtime.runIfWaitingForDebugger', sessionId: m.params.sessionId })); }
     else if (m.sessionId) {} // other events from the worker session (its console is forwarded through the page anyway)
     else if (m.method === 'Runtime.consoleAPICalled') lines.push(m.params.type + ': ' + m.params.args.map(a => a.value ?? a.description ?? '').join(' '));
@@ -48,7 +52,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // WPROF="re0;re1;...": CPU-profile the server worker from the first log line matching re0 to the one matching re1, then re1..re2, and so on.
   // Each segment writes <prefix>-wprof<i>.txt (top functions by self and total time) and <prefix>-wprof<i>.cpuprofile (open in DevTools).
   const wprof = (process.env.WPROF || '').split(';').filter(Boolean);
-  if (wprof.length || process.env.WORKER) await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  if (throttle) { const r = await send('Emulation.setCPUThrottlingRate', { rate: throttle }); lines.push('page throttle x' + throttle + (r && r.error ? ' failed: ' + r.error.message : '')); }
+  if (wprof.length || process.env.WORKER || throttle) await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   const summarize = (p, label) => {
     const byId = new Map(p.nodes.map(n => [n.id, n])), self = new Map(), total = new Map(), dt = new Map();
     const name = n => (n.callFrame.functionName || '(anon)').replace(/^\$/, '');
@@ -131,6 +136,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   // CLICK_WAIT secs, searching only lines logged after the step starts) and plain sleeps. Each step is logged as 'POST ...'.
   // Also: click=x,y (mouse click), shot=name (screenshot <prefix>-<name>.png), eval=expr (logged as 'EVAL: <json>'),
   // cdp=Method [json params] (raw CDP call on the page, logged as 'CDP: <result>').
+  // wcdp=Method [json params]: the same on the server worker.
   // Steps are separated by ';', so an eval expression cannot contain one.
   // A wait also sees lines logged since the previous step started (a reply to a key press can arrive before the wait begins).
   const keyCodes = { Escape: 27, Enter: 13, Tab: 9, Space: 32, ' ': 32 }; // 'key= ' types a space (key=Space types nothing)
@@ -182,8 +188,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); }
     else if (k === 'shot') { const r = await Promise.race([send('Page.captureScreenshot', { format: 'png' }), sleep(15000).then(() => null)]);
       if (r) fs.writeFileSync(`${prefix}-${v}.png`, Buffer.from(r.data, 'base64')); else lines.push('NOTE: screenshot timed out'); }
-    else if (k === 'cdp') { const [method, json] = [v.split(' ')[0], v.slice(v.indexOf(' ') + 1)]; // cdp=Page.bringToFront or cdp=Domain.method {"json":"params"}
-      lines.push('CDP: ' + JSON.stringify(await send(method, v.includes(' ') ? JSON.parse(json) : {}))); }
+    else if (k === 'cdp' || k === 'wcdp') { const [method, json] = [v.split(' ')[0], v.slice(v.indexOf(' ') + 1)]; // cdp=Page.bringToFront or cdp=Domain.method {"json":"params"}
+      // wcdp=...: the same on the server worker (needs WORKER=1, WPROF or THROTTLE so the worker is attached).
+      lines.push((k === 'wcdp' ? 'WCDP: ' : 'CDP: ') + JSON.stringify(await send(method, v.includes(' ') ? JSON.parse(json) : {}, k === 'wcdp' ? workerSession : undefined))); }
     else if (k === 'heapsnap' || k === 'wheapsnap') { // heapsnap=name: page heap snapshot (after a full GC), summarised while it streams
       // (tools/heap-summary.cjs) into <prefix>-<name>.heapsummary.txt; HEAPSNAP_FILE=1 also writes the raw .heapsnapshot (5+ GB for the game).
       // wheapsnap=name: the same for the server worker (needs WORKER=1 or WPROF so the worker is attached).

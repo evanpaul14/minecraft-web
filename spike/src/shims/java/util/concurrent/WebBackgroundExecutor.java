@@ -41,13 +41,31 @@ public final class WebBackgroundExecutor implements Executor {
     private final long maxPaceSleepMillis;
     private final boolean heldUntilRelease;
     private final TaskQueue queue = new TaskQueue();
-    /** Second-priority queue (heavy chunk fills); runs only while {@link #queue} is empty. */
-    private final TaskQueue heavy = new TaskQueue();
-    private final Executor heavyExecutor = command -> submit(heavy, command);
+    /** Second-priority queue (heavy chunk fills); runs only while {@link #queue} is empty, nearest the player first. */
+    private final NearestQueue heavy = new NearestQueue();
+    private final Executor heavyExecutor = command -> {
+        if (command == null) throw new NullPointerException();
+        heavy.add(command, tagged, tagX, tagZ);
+        start();
+    };
+    /** Chunk of the heavy fill being submitted (see {@link #tagHeavy}); the focus (player chunks) the heavy queue sorts by. */
+    private static boolean tagged;
+    private static int tagX, tagZ;
+    private static volatile int[] focus = new int[0];
     private boolean running;
     private Thread thread;
     private int done;
     private long busyMillis;
+    /** Heavy fills run, their time, and how many ran at each Chebyshev distance from the nearest player (last bucket: 16+). */
+    private int heavyDone;
+    private long heavyMillis;
+    private final int[] heavyDist = new int[17];
+
+    private String distHist() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < heavyDist.length; i++) if (heavyDist[i] > 0) sb.append(i).append(i == heavyDist.length - 1 ? "+:" : ":").append(heavyDist[i]).append(' ');
+        return sb.toString().trim();
+    }
 
     private WebBackgroundExecutor(String name, int paceBeforeRelease, int paceAfterRelease, long maxPaceSleepMillis, boolean heldUntilRelease) {
         this.maxPaceSleepMillis = maxPaceSleepMillis;
@@ -69,6 +87,25 @@ public final class WebBackgroundExecutor implements Executor {
      * nearest the player complete first instead of every queued chunk advancing one step at a time.
      */
     public static Executor worldgenHeavy() { return WORLDGEN.heavyExecutor; }
+
+    /**
+     * Marks heavy fills submitted until {@link #untagHeavy} as belonging to chunk (x, z) (the ChunkGenerator shim wraps
+     * createBiomes / buildTerrain, whose supplyAsync submits synchronously).
+     */
+    public static void tagHeavy(int x, int z) {
+        if (!tagLogged) { tagLogged = true; System.out.println("[bg] heavy fills run nearest the player first"); }
+        tagged = true; tagX = x; tagZ = z;
+    }
+
+    private static boolean tagLogged;
+
+    public static void untagHeavy() { tagged = false; }
+
+    /**
+     * Chunks the heavy queue sorts by, as {x0, z0, x1, z1, ...} (the players' chunks; the server worker sets it every tick).
+     * The fill nearest any of them (Chebyshev distance, untagged fills count as 0) runs next.
+     */
+    public static void setFocus(int[] chunks) { focus = chunks; }
 
     /** Lets held work start and switches to the in-world pacing (the server calls it once a player is in the world). */
     public static void release() { released = true; }
@@ -97,6 +134,10 @@ public final class WebBackgroundExecutor implements Executor {
     private void submit(TaskQueue q, Runnable command) {
         if (command == null) throw new NullPointerException();
         q.add(command);
+        start();
+    }
+
+    private void start() {
         if (thread == null) {
             thread = new Thread(this::loop, name);
             thread.setDaemon(true);
@@ -117,7 +158,8 @@ public final class WebBackgroundExecutor implements Executor {
                     sliceBusy = 0;
                     continue;
                 }
-                Runnable task = queue.isEmpty() ? heavy.poll() : queue.poll();
+                boolean isHeavy = queue.isEmpty();
+                Runnable task = isHeavy ? heavy.poll(focus) : queue.poll();
                 long t0 = System.currentTimeMillis();
                 running = true;
                 try {
@@ -131,9 +173,11 @@ public final class WebBackgroundExecutor implements Executor {
                 long d = now - t0;
                 done++;
                 busyMillis += d;
+                if (isHeavy) { heavyDone++; heavyMillis += d; heavyDist[Math.min(heavy.lastDist, heavyDist.length - 1)]++; }
                 if (now - lastReport >= 10_000 || (heldUntilRelease && queue.isEmpty())) {
                     System.out.println("[bg] " + name + ": " + done + " tasks done (" + busyMillis + " ms), " + queue.size()
-                        + " + " + heavy.size() + " queued, last " + d + " ms, waiters " + waiters);
+                        + " + " + heavy.size() + " queued, last " + d + " ms, waiters " + waiters
+                        + (heavyDone > 0 ? ", heavy fills " + heavyDone + " (" + heavyMillis + " ms) by distance " + distHist() : ""));
                     lastReport = now;
                 }
                 // Yield once a slice of work has run (many tasks are tiny: ticket updates, light batches).
@@ -158,6 +202,60 @@ public final class WebBackgroundExecutor implements Executor {
             } catch (InterruptedException e) {
                 // cooperative runtime: nothing interrupts this fiber
             }
+        }
+    }
+
+    /**
+     * Tasks with a chunk position; {@link #poll} takes the one nearest a focus chunk (oldest first among equals). Linear scans:
+     * the queue holds at most a few hundred fills, each seconds of work.
+     */
+    private static final class NearestQueue {
+        private Runnable[] tasks = new Runnable[64];
+        private int[] xs = new int[64], zs = new int[64];
+        private boolean[] has = new boolean[64];
+        private int size;
+        /** Distance of the last polled task from the nearest focus chunk (0 when untagged or no focus). */
+        int lastDist;
+
+        void add(Runnable r, boolean tagged, int x, int z) {
+            if (size == tasks.length) {
+                int n = size * 2;
+                tasks = java.util.Arrays.copyOf(tasks, n);
+                xs = java.util.Arrays.copyOf(xs, n);
+                zs = java.util.Arrays.copyOf(zs, n);
+                has = java.util.Arrays.copyOf(has, n);
+            }
+            tasks[size] = r; xs[size] = x; zs[size] = z; has[size] = tagged;
+            size++;
+        }
+
+        boolean isEmpty() { return size == 0; }
+        int size() { return size; }
+
+        Runnable poll(int[] focus) {
+            int best = 0;
+            lastDist = 0;
+            if (focus.length >= 2) {
+                int bestD = Integer.MAX_VALUE;
+                for (int i = 0; i < size; i++) {
+                    int d = 0;
+                    if (has[i]) {
+                        d = Integer.MAX_VALUE;
+                        for (int f = 0; f + 1 < focus.length; f += 2)
+                            d = Math.min(d, Math.max(Math.abs(xs[i] - focus[f]), Math.abs(zs[i] - focus[f + 1])));
+                    }
+                    if (d < bestD) { bestD = d; best = i; if (d == 0) break; }
+                }
+                lastDist = bestD;
+            }
+            Runnable r = tasks[best];
+            // Keep submission order among the rest (ties go to the oldest).
+            System.arraycopy(tasks, best + 1, tasks, best, size - best - 1);
+            System.arraycopy(xs, best + 1, xs, best, size - best - 1);
+            System.arraycopy(zs, best + 1, zs, best, size - best - 1);
+            System.arraycopy(has, best + 1, has, best, size - best - 1);
+            tasks[--size] = null;
+            return r;
         }
     }
 

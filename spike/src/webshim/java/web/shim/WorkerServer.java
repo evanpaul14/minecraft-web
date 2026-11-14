@@ -100,6 +100,18 @@ public final class WorkerServer extends MinecraftServer {
 
     void setClientDistances(int view, int sim) { wantView = Math.max(2, view); wantSim = Math.max(2, sim); }
 
+    /** World generation's heavy fills run nearest these chunks first (WebBackgroundExecutor.setFocus): the players' chunks. */
+    private void updateWorldgenFocus() {
+        var players = getPlayerList().getPlayers();
+        int[] focus = new int[players.size() * 2];
+        for (int i = 0; i < players.size(); i++) {
+            var c = players.get(i).chunkPosition();
+            focus[2 * i] = c.x();
+            focus[2 * i + 1] = c.z();
+        }
+        java.util.concurrent.WebBackgroundExecutor.setFocus(focus);
+    }
+
     /** As the end of IntegratedServer.tickServer: follow the client's sliders. */
     private void applyClientDistances() {
         PlayerList players = getPlayerList();
@@ -144,6 +156,7 @@ public final class WorkerServer extends MinecraftServer {
             inTick = false;
         }
         applyClientDistances();
+        updateWorldgenFocus();
         reportTicks(t0, System.currentTimeMillis());
         // A server that is behind runs ticks back to back without parking, and fibers are cooperative: yield once per tick
         // so world generation (WebBackgroundExecutor.worldgen) gets a slice between ticks.
