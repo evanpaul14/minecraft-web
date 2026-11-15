@@ -204,7 +204,8 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
     const account = await mcwebAuth.launchAccount(log).catch(e => { log('auth:', e && (e.message || e)); return null; });
     mcwebAuth.mountUi(document.getElementById('account'), account).catch(e => log('auth ui:', e && (e.message || e)));
     const username = new URLSearchParams(location.search).get('username');
-    const args = ['--version','26.3','--accessToken', account ? account.mc : '0','--gameDir','/game','--assetsDir','/game/assets'];
+    const gameVersion = (await (await fetch('../game-version')).text()).trim();
+    const args = ['--version',gameVersion,'--accessToken', account ? account.mc : '0','--gameDir','/game','--assetsDir','/game/assets'];
     if (account) { args.push('--username', account.profile.name, '--uuid', account.profile.id); log('auth: signed in as', account.profile.name); }
     else if (username && /^[A-Za-z0-9_]{3,16}$/.test(username)) args.push('--username', username);
     else if (username) log('ignoring ?username=' + username + ' (3-16 letters, digits or _)');

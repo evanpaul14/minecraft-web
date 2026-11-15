@@ -77,6 +77,18 @@ Run the real, unmodified game logic (client and integrated server) in a browser 
 | Browser has no raw sockets | No multiplayer | WebSocket proxy |
 | Legal | Takedown risk | Local personal use only; never publish Mojang code or assets |
 
+## Updating to a new game version
+One source of truth: `spike/game-version` (read by the dev server, page, node harnesses and `deploy-do.sh`); `spike/classpath-artifacts.txt` lists the libraries on the classpath, and `classpath.txt` is regenerated from it.
+```
+tools/update-game.sh <ver>            # fetch + diff report only (build/update/<old>-<new>.md); changes nothing in the tree
+tools/update-game.sh <ver> --build    # + switch version, park the stale mcweb-full.wasm, gradle build
+tools/update-game.sh <ver> --test     # + smoke test (tools/update/smoke.sh: bench world opens through DataFixer, join, walk, save, reopen)
+tools/update-game.sh <ver> --deploy   # + deploy mcweb-opt to the droplet
+tools/update-game.sh --rollback       # previous version, extracts and wasm
+```
+The report lists, in order of severity: classes the port names (webshim/plugin/shims/harness) that are gone, whose API changed, whose body changed; renderpearl API changes (the WebGPU backend); shader file changes (rerun `tools/shaderxlat/sweep.cjs`); library adds/removals/bumps. Blocking items stop `--build` unless `--force`. Fix shims/patches, rebuild, retest; then commit `game-version`, and optionally rebuild the Kaggle full-analysis module (`tools/kaggle/push.sh`).
+Dry run on 26.4-snapshot-7: 3 named classes gone (`GlslCompiler`, `ShaderSource`, `SpvModule`), renderpearl restructured (render pass layouts and subpasses, `CommandEncoder` API), oshi-core replaced: a real port effort, not a version bump.
+
 ## Next action
 Phase 3 in progress (see `docs/blockers.md`, iterations 20-25). The onboarding screen now renders in headless Chrome via WebGPU (iteration 25), driven from the CLI with `node spike/tools/cdp-run.cjs` (dev server: `node spike/harness/serve.cjs 8099`; do not use the Claude in Chrome extension).
 Iteration 26: the two visible bugs are resolved (the panorama assets are 1x1 solid colour in this install; sprites were fixed by flipping clip-space y to GL render-target order). Next: depth-texture sampling, multi/indirect draws, `STBImageResize`/`STBImageWrite` natives, ICU data delivery, the remaining thread starvation (DataFixer init ~18 s) and the Node crash after a crash report (deep `Fiber.push` recursion). Exit for Phase 3: title screen and panorama render.

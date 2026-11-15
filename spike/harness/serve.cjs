@@ -6,7 +6,7 @@
 const http = require('http'), fs = require('fs'), path = require('path');
 const root = path.join(__dirname, '..');
 const jarRoot = path.join(root, 'build/jar-extract'), libRoot = path.join(root, 'build/lib-extract');
-const mcRoot = process.env.MC_DIR || path.join(require('os').homedir(), 'Library/Application Support/minecraft'), mcVersion = '26.3';
+const mcRoot = process.env.MC_DIR || path.join(require('os').homedir(), 'Library/Application Support/minecraft'), mcVersion = fs.readFileSync(path.join(root, 'game-version'), 'utf8').trim(); // spike/game-version, set by tools/update-game.sh
 let bundle = null;
 function build() {
   const entries = [], chunks = []; let off = 0;
@@ -48,6 +48,7 @@ const server = http.createServer((req, res) => {
   const hdr = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cache-Control': 'no-store' };
   // Mojang web services (auth, profiles, skins, block list) and SRV lookups, relayed for the page (tools/http-proxy.cjs).
   if (httpRelay.handle(req, res, hdr)) return;
+  if (url === '/game-version') { res.writeHead(200, { ...hdr, 'Content-Type': 'text/plain' }); return res.end(mcVersion); }
   if (url === '/res-bundle') {
     if (process.env.RES_BUNDLE) return sendFile(req, res, process.env.RES_BUNDLE, hdr, 'application/octet-stream', true);
     if (!bundle) build(); res.writeHead(200, { ...hdr, 'Content-Type': 'application/octet-stream' }); return res.end(bundle);

@@ -68,6 +68,6 @@ if (process.env.MCWEB_PAUSE_MS) {
     }
   });
   console.log('loaded in', ((performance.now() - t0) / 1000).toFixed(1), 's; exports:', Object.keys(teavm.exports).join(','));
-  try { await teavm.exports.main(['--version','26.3','--accessToken','0','--gameDir','/game','--assetsDir','/game/assets']); console.log('main returned'); }
+  try { await teavm.exports.main(['--version',require('fs').readFileSync(require('path').join(__dirname,'../game-version'),'utf8').trim(),'--accessToken','0','--gameDir','/game','--assetsDir','/game/assets']); console.log('main returned'); }
   catch (e) { console.log('main threw:', e && (e.message || e)); console.log(e && e.stack); }
 })();
