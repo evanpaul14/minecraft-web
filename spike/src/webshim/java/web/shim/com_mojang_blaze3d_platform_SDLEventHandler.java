@@ -100,6 +100,26 @@ public final class com_mojang_blaze3d_platform_SDLEventHandler {
                     });
                     break;
                 }
+                case WebHost.IMPORT_SKIN: {
+                    try {
+                        java.nio.file.Path png = java.nio.file.Path.of(net_minecraft_client_resources_SkinManager.CUSTOM_SKIN),
+                            slim = java.nio.file.Path.of(net_minecraft_client_resources_SkinManager.CUSTOM_SLIM);
+                        if (e.getI2() == 2) {
+                            java.nio.file.Files.deleteIfExists(png);
+                            java.nio.file.Files.deleteIfExists(slim);
+                        } else {
+                            byte[] bytes = WebHost.takeFile(e.getI1()).copyToJavaArray();
+                            try { java.nio.file.Files.createDirectories(png.getParent()); } catch (java.nio.file.FileAlreadyExistsException ignored) {}
+                            if (e.getI2() == 1) java.nio.file.Files.write(slim, new byte[] { 1 }); else java.nio.file.Files.deleteIfExists(slim);
+                            java.nio.file.Files.write(png, bytes);
+                        }
+                        net_minecraft_client_resources_SkinManager.customSkinChanged();
+                        System.out.println("[skin] custom skin " + (e.getI2() == 2 ? "removed" : "imported"));
+                    } catch (Exception ex) {
+                        System.out.println("[skin] import failed: " + ex);
+                    }
+                    break;
+                }
                 default:
                     windowEvent(mc, window, e);
             }

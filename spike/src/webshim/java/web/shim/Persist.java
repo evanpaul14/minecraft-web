@@ -24,7 +24,8 @@ public final class Persist {
     private Persist() {}
 
     static final String SAVES = "/game/saves/";
-    private static final String[] FILES = { "/game/options.txt", "/game/servers.dat", "/game/hotbar.nbt" };
+    private static final String[] FILES = { "/game/options.txt", "/game/servers.dat", "/game/hotbar.nbt",
+        "/game/mcweb-skin.rgba", "/game/mcweb-skin.slim" };
     static final String SCREENSHOTS = "/game/screenshots/";
     /** Directory trees persisted as a whole: worlds, user resource packs, screenshots (the page skips these at boot). */
     static final String[] TREES = { SAVES, WebFiles.RESOURCE_PACKS + "/", SCREENSHOTS };

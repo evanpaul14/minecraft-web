@@ -32,7 +32,9 @@ public final class WebHost {
         WIN_LEAVE_FS = 536, KEY_DOWN = 768, KEY_UP = 769, TEXT_EDITING = 770, TEXT_INPUT = 771, MOUSE_MOTION = 1024,
         MOUSE_DOWN = 1025, MOUSE_UP = 1026, MOUSE_WHEEL = 1027, DROP_FILE = 4096, DROP_COMPLETE = 4099,
         /** Not SDL: the page's "Import pack" button (bytes in {@link #takeFile}, file name in s). */
-        IMPORT_PACK = 0x7001;
+        IMPORT_PACK = 0x7001,
+        /** Not SDL: the page's "Skin" button (normalised 64x64 RGBA bytes via takeFile, i2: 0 wide, 1 slim, 2 remove the custom skin). */
+        IMPORT_SKIN = 0x7002;
 
     /** Bytes of a dropped or imported file (event i1); each id can be taken once. */
     @JSBody(params = "id", script = "return mcwebHost.takeFile(id);") public static native Int8Array takeFile(int id);

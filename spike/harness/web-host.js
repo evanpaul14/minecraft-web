@@ -605,6 +605,11 @@
       host.push({ t: 0x7001, i1: host.stashFile(new Int8Array(await file.arrayBuffer())), s: file.name });
     },
 
+    /** Custom skin (harness button): bytes are 64x64 RGBA already normalised by the page; slim 0 wide / 1 slim / 2 remove. */
+    importSkin(bytes, slim) {
+      host.push({ t: 0x7002, i1: bytes ? host.stashFile(new Int8Array(bytes)) : 0, i2: slim });
+    },
+
     // GPU -> CPU texture readback (screenshots): ticket -> {state 0 pending / 1 ready / -1 failed, data}.
     readbacks: new Map(), nextReadback: 1,
     texReadback(id, mip, x, y, w, h, bpp) {

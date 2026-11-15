@@ -124,6 +124,10 @@ globalThis.mcwebWorlds = (() => {
       '<button id="w-imp">Import .zip</button><input id="w-file" type="file" accept=".zip,application/zip" hidden> ' +
       '<button id="p-imp" title="Adds a resource pack (.zip) to the game\'s pack folder">Import pack</button>' +
       '<input id="p-file" type="file" accept=".zip,application/zip" multiple hidden> ' +
+      '<button id="s-imp" title="Sets your own skin from a .png (64x64 or legacy 64x32). Rejoin the world to see it.">Skin</button>' +
+      '<select id="s-arms" title="Arm model"><option value="auto">arms: auto</option><option value="wide">wide (Steve)</option><option value="slim">slim (Alex)</option></select>' +
+      '<button id="s-rm" title="Back to your account skin / the default">Remove skin</button>' +
+      '<input id="s-file" type="file" accept="image/png" hidden> ' +
       '<span id="w-store"></span> <span id="w-msg"></span><div id="shots"></div>';
     const $ = (id) => el.querySelector('#' + id), msg = (t, bad) => { $('w-msg').textContent = t; $('w-msg').className = bad ? 'bad' : ''; };
     const refresh = async () => {
@@ -156,6 +160,42 @@ globalThis.mcwebWorlds = (() => {
       if (pickForGame) { mcwebHost.dropFiles(fs); return; }
       for (const f of fs) await mcwebHost.importPack(f);
       msg('added ' + fs.map(f => f.name).join(', ') + ' to the resource pack folder: enable it under Options > Resource Packs.'); };
+    // Custom skin: normalised here (legacy 64x32 -> 64x64 with mirrored limbs, base layers made opaque, as vanilla's skin
+    // downloader does) so the game only decodes a plain 64x64 PNG. Slim arms are detected from the empty fourth arm column.
+    const prepareSkin = async (file) => {
+      const bmp = await createImageBitmap(file);
+      if (bmp.width !== 64 || (bmp.height !== 64 && bmp.height !== 32)) throw new Error('a skin is 64x64 (or legacy 64x32), this is ' + bmp.width + 'x' + bmp.height);
+      const cv = new OffscreenCanvas(64, 64), cx = cv.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(bmp, 0, 0);
+      const img = cx.getImageData(0, 0, 64, 64), d = img.data;
+      const px = (x, y) => (y * 64 + x) * 4;
+      const copyFlip = (sx, sy, dx, dy, w, h) => { // horizontally mirrored copy of a rectangle
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const a = px(sx + w - 1 - x, sy + y), b = px(dx + x, dy + y); for (let i = 0; i < 4; i++) d[b + i] = d[a + i]; } };
+      if (bmp.height === 32) { // legacy: the left limbs are the right ones mirrored
+        for (const [sx, sy, dx, dy] of [[0, 16, 16, 48], [40, 16, 32, 48]]) {
+          copyFlip(sx + 4, sy, dx + 4, dy, 4, 4); copyFlip(sx + 8, sy, dx + 8, dy, 4, 4);             // top, bottom
+          copyFlip(sx + 8, sy + 4, dx, dy + 4, 4, 12); copyFlip(sx, sy + 4, dx + 8, dy + 4, 4, 12);   // outer and inner sides swap
+          copyFlip(sx + 4, sy + 4, dx + 4, dy + 4, 4, 12); copyFlip(sx + 12, sy + 4, dx + 12, dy + 4, 4, 12); // front, back
+        }
+      }
+      let slim = 0;
+      if (bmp.height === 64) { // a slim right arm is 3 wide: column 55 of its back face is empty
+        slim = 1; for (let y = 20; y < 32 && slim; y++) if (d[px(55, y) + 3]) slim = 0;
+      }
+      for (const [x0, y0, x1, y1] of [[0, 0, 32, 16], [0, 16, 64, 32], [16, 48, 48, 64]]) // base layers are opaque
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) d[px(x, y) + 3] = 255;
+      cx.putImageData(img, 0, 0);
+      return { png: d.slice().buffer, // raw RGBA, 64x64
+        slim, legacy: bmp.height === 32 };
+    };
+    $('s-imp').onclick = () => $('s-file').click();
+    $('s-file').onchange = async () => { const f = $('s-file').files[0]; $('s-file').value = ''; if (!f) return;
+      try {
+        const r = await prepareSkin(f), arms = $('s-arms').value, slim = arms === 'auto' ? r.slim : arms === 'slim' ? 1 : 0;
+        mcwebHost.importSkin(r.png, slim);
+        msg('skin set from ' + f.name + ' (' + (slim ? 'slim' : 'wide') + ' arms' + (arms === 'auto' ? ', detected' : '') + (r.legacy ? ', converted from the legacy format' : '') + '). Rejoin the world to see it.');
+      } catch (e) { msg('skin import failed: ' + (e.message || e), true); } };
+    $('s-rm').onclick = () => { mcwebHost.importSkin(null, 2); msg('custom skin removed. Rejoin the world to apply.'); };
     mcwebHost.onOpenPath = (p) => {
       if (/\/resourcepacks\/?$/.test(p)) { pickForGame = true; $('p-file').click(); return; }
       const m = /\/screenshots\/([^/]+\.png)$/.exec(p); // TeaVM's Path.toUri drops the /game prefix
