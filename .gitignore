@@ -11,3 +11,4 @@ spike/tools/shaderxlat/target/
 spike/*.dom
 spike/serve.log
 .claude/settings.local.json
+spike/tools/deploy-do.sh
