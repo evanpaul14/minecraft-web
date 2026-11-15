@@ -460,7 +460,7 @@
         let mask = ',';
         for (const u of p.pipe.d.uniforms) {
           const bd = p.binds[u.b];
-          if (u.kind === 'tex' && bd && bd.tex !== undefined && /depth/.test(host.textures.get(bd.tex).format)) mask += u.b + ',';
+          if (u.kind === 'tex' && bd && bd.tex !== undefined && /depth|32float/.test(host.textures.get(bd.tex).format)) mask += u.b + ',';
         }
         if (mask !== p.mask) {
           p.mask = mask;

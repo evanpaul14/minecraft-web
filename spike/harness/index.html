@@ -116,7 +116,9 @@ window.addEventListener('unhandledrejection', e => log('unhandled rejection:', e
   log('loading wasm...');
   try {
     const adapter = navigator.gpu && await navigator.gpu.requestAdapter();
-    if (adapter) { mcwebHost.gpuDevice = await adapter.requestDevice(); log('WebGPU device ready'); }
+    if (adapter) { // float32-blendable: the OIT depth-bounds pass blends (min/max) into RGBA32F targets.
+      const feats = ['float32-blendable'].filter(f => adapter.features.has(f));
+      mcwebHost.gpuDevice = await adapter.requestDevice({ requiredFeatures: feats }); log('WebGPU device ready' + (feats.length ? ' (' + feats.join(', ') + ')' : '')); }
     else log('WebGPU unavailable');
   } catch (e) { log('WebGPU init failed:', e.message); }
   // Resources are read synchronously by the game: fetch the whole bundle first (see serve.cjs, res-bundle.js).
