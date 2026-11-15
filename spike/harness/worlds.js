@@ -125,7 +125,7 @@ globalThis.mcwebWorlds = (() => {
       '<button id="p-imp" title="Adds a resource pack (.zip) to the game\'s pack folder">Import pack</button>' +
       '<input id="p-file" type="file" accept=".zip,application/zip" multiple hidden> ' +
       '<button id="s-imp" title="Sets your own skin from a .png (64x64 or legacy 64x32). Rejoin the world to see it.">Skin</button>' +
-      '<select id="s-arms" title="Arm model"><option value="auto">arms: auto</option><option value="wide">wide (Steve)</option><option value="slim">slim (Alex)</option></select>' +
+      '<button id="s-arms" data-v="auto" title="Arm model: wide (Steve, 4 px arms) or slim (Alex, 3 px arms). Auto reads it from the image; click to change.">arms: auto</button>' +
       '<button id="s-rm" title="Back to your account skin / the default">Remove skin</button>' +
       '<input id="s-file" type="file" accept="image/png" hidden> ' +
       '<span id="w-store"></span> <span id="w-msg"></span><div id="shots"></div>';
@@ -189,9 +189,10 @@ globalThis.mcwebWorlds = (() => {
         slim, legacy: bmp.height === 32 };
     };
     $('s-imp').onclick = () => $('s-file').click();
+    $('s-arms').onclick = () => { const b = $('s-arms'), v = { auto: 'wide', wide: 'slim', slim: 'auto' }[b.dataset.v]; b.dataset.v = v; b.textContent = 'arms: ' + v; };
     $('s-file').onchange = async () => { const f = $('s-file').files[0]; $('s-file').value = ''; if (!f) return;
       try {
-        const r = await prepareSkin(f), arms = $('s-arms').value, slim = arms === 'auto' ? r.slim : arms === 'slim' ? 1 : 0;
+        const r = await prepareSkin(f), arms = $('s-arms').dataset.v, slim = arms === 'auto' ? r.slim : arms === 'slim' ? 1 : 0;
         mcwebHost.importSkin(r.png, slim);
         msg('skin set from ' + f.name + ' (' + (slim ? 'slim' : 'wide') + ' arms' + (arms === 'auto' ? ', detected' : '') + (r.legacy ? ', converted from the legacy format' : '') + '). Rejoin the world to see it.');
       } catch (e) { msg('skin import failed: ' + (e.message || e), true); } };
